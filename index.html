@@ -2366,44 +2366,45 @@ window.addEventListener('hashchange', showSection);
 onAuthStateChanged(auth, async (user) => {
   if (user) {
     currentUser = { id: user.uid, email: user.email };
+    
+    // 1. Загружаем публичный профиль из Firebase
     try {
       const pubRef = doc(db, 'publicUsers', user.uid);
       const pubSnap = await getDoc(pubRef);
-      if (pubSnap.exists()) authProfile = pubSnap.data();
-      else { authProfile = { name: '', email: user.email, birthDate: '' }; await setDoc(pubRef, authProfile); }
+      if (pubSnap.exists()) {
+        authProfile = pubSnap.data();
+      } else {
+        authProfile = { name: '', email: user.email, birthDate: '' };
+        await setDoc(pubRef, authProfile);
+      }
     } catch (e) {
-      console.error(e);
+      console.error("Ошибка загрузки публичного профиля:", e);
       authProfile = { name: '', email: user.email, birthDate: '' };
     }
-    updateHeaderUserName();
-    document.getElementById('authScreen').classList.add('hidden');
-    document.getElementById('app').classList.remove('hidden');
+
+    // 2. Загружаем данные (Продукты, Меню и т.д.) из Turso
     try {
       await loadUserData(user.uid);
       await loadGlobalRecipes();
-      autoDeductPastDays();
-    } catch (e) {console.error("Ошибка загрузки из Turso:", e); 
-  alert("Не удалось загрузить данные. Причина: " + e.message); // <-- Покажет причину}
-    if (!location.hash || location.hash === '#') location.hash = '#new';
-    showSection();
-    renderAll();
+      
+      // 3. Отрисовываем интерфейс
+      updateHeaderUserName();
+      renderAll();
+      showSection();
+      
+      document.getElementById('app').classList.remove('hidden');
+      document.getElementById('authScreen').classList.add('hidden');
+    } catch (error) {
+      console.error("Критическая ошибка при инициализации приложения:", error);
+      alert("Не удалось загрузить ваши данные. Проверьте консоль (F12).");
+    }
+    
   } else {
+    // Если пользователь не авторизован
     currentUser = null;
     authProfile = { name: '', email: '', birthDate: '' };
-    viewingUserId = null; viewingUserName = ''; savedOwnState = null; publicUsersCache = [];
-    profiles = [defaultProfile()]; products = []; days = {}; recipes = [];
-    menuWeek = null; menuDay = null; dailyViewDate = toISO(new Date());
-    editingRecipes.clear(); tempRecipeItems = []; pendingMealId = null;
-    currentRecipeFilter = 'all'; modalRecipeFilter = 'all';
-    document.getElementById('headerUserName').textContent = '';
     document.getElementById('app').classList.add('hidden');
     document.getElementById('authScreen').classList.remove('hidden');
-    document.getElementById('loginPhone').value = '';
-    document.getElementById('loginPassword').value = '';
-    document.getElementById('regPhone').value = '';
-    document.getElementById('regPassword').value = '';
-    document.getElementById('loginError').textContent = '';
-    document.getElementById('regError').textContent = '';
   }
 });
 </script>

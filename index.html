@@ -2382,7 +2382,8 @@ onAuthStateChanged(auth, async (user) => {
       await loadUserData(user.uid);
       await loadGlobalRecipes();
       autoDeductPastDays();
-    } catch (e) { console.error(e); }
+    } catch (e) {console.error("Ошибка загрузки из Turso:", e); 
+  alert("Не удалось загрузить данные. Причина: " + e.message); // <-- Покажет причину}
     if (!location.hash || location.hash === '#') location.hash = '#new';
     showSection();
     renderAll();

@@ -710,40 +710,51 @@ async function saveDay(date, uid) {
   const day = days[date];
   if (!day) return;
 
-  // 1. Гарантируем, что запись дня существует (это решит FOREIGN KEY constraint)
-  // Если её нет, она создастся. Если есть — обновится флаг deducted.
-  await tursoDb.execute({
-    sql: `INSERT INTO days (date, user_id, deducted) 
-          VALUES (?, ?, ?) 
-          ON CONFLICT(date, user_id) DO UPDATE SET deducted = excluded.deducted`,
-    args: [date, uid, day.deducted ? 1 : 0]
-  });
-  
-  // 2. Удаляем старые приемы пищи для этого дня (каскадное удаление удалит и meal_items)
-  await tursoDb.execute({ 
-    sql: "DELETE FROM meals WHERE date = ? AND user_id = ?", 
-    args: [date, uid] 
-  });
-  
-  // 3. Сохраняем приемы пищи
-  for (const meal of day.meals) {
+  try {
+    // 1. Гарантируем, что запись дня существует (решает FOREIGN KEY)
     await tursoDb.execute({
-      sql: `INSERT INTO meals (id, date, user_id, name, time, dish, recipe, image_url, saved_to_shopping) 
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      args: [meal.id, date, uid, meal.name, meal.time, meal.dish, meal.recipe, meal.imageUrl, meal.savedToShopping ? 1 : 0]
+      sql: `INSERT INTO days (date, user_id, deducted) 
+            VALUES (?, ?, ?) 
+            ON CONFLICT(date, user_id) DO UPDATE SET deducted = excluded.deducted`,
+      args: [date, uid, day.deducted ? 1 : 0]
     });
-    
-    // 4. Сохраняем продукты в приеме
-    if (meal.userItems) {
-      for (const [profileId, items] of Object.entries(meal.userItems)) {
-        for (const item of items) {
-          await tursoDb.execute({
-            sql: "INSERT INTO meal_items (id, meal_id, profile_id, product_id, grams) VALUES (?, ?, ?, ?, ?)",
-            args: [newId(), meal.id, profileId, item.productId, item.grams]
-          });
+
+    // 2. Удаляем старые meal_items для этого дня (сначала дочерние записи)
+    await tursoDb.execute({
+      sql: `DELETE FROM meal_items WHERE meal_id IN (
+              SELECT id FROM meals WHERE date = ? AND user_id = ?
+            )`,
+      args: [date, uid]
+    });
+
+    // 3. Удаляем старые приёмы пищи
+    await tursoDb.execute({ 
+      sql: "DELETE FROM meals WHERE date = ? AND user_id = ?", 
+      args: [date, uid] 
+    });
+
+    // 4. Вставляем новые приёмы пищи и их продукты
+    for (const meal of day.meals) {
+      await tursoDb.execute({
+        sql: `INSERT INTO meals (id, date, user_id, name, time, dish, recipe, image_url, saved_to_shopping) 
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        args: [meal.id, date, uid, meal.name, meal.time, meal.dish, meal.recipe, meal.imageUrl, meal.savedToShopping ? 1 : 0]
+      });
+      
+      if (meal.userItems) {
+        for (const [profileId, items] of Object.entries(meal.userItems)) {
+          for (const item of items) {
+            await tursoDb.execute({
+              sql: "INSERT INTO meal_items (id, meal_id, profile_id, product_id, grams) VALUES (?, ?, ?, ?, ?)",
+              args: [newId(), meal.id, profileId, item.productId, item.grams]
+            });
+          }
         }
       }
     }
+  } catch (e) {
+    console.error("Ошибка в saveDay:", e);
+    throw e; // Пробрасываем ошибку, чтобы persist её обработал
   }
 }
 

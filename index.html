@@ -741,29 +741,82 @@ async function deleteProductFromDB(id) {
 }
 
 // Дни и Меню
-async function saveDay(date, uid)
-// Рецепты
-async function saveRecipeToDB(recipe) {
-  await tursoDb.execute({
-    sql: `INSERT INTO recipes (id, name, category, description, image_url, author_id, author_email) 
-          VALUES (?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(id) DO UPDATE SET name=excluded.name, category=excluded.category, 
-          description=excluded.description, image_url=excluded.image_url`,
-    args: [recipe.id, recipe.name, recipe.category, recipe.description, recipe.imageUrl, recipe.authorId, recipe.authorEmail]
-  });
-  
-  await tursoDb.execute({ sql: "DELETE FROM recipe_items WHERE recipe_id = ?", args: [recipe.id] });
-  for (const item of recipe.items) {
-    await tursoDb.execute({
-      sql: "INSERT INTO recipe_items (id, recipe_id, product_id, grams) VALUES (?, ?, ?, ?)",
-      args: [newId(), recipe.id, item.productId, item.grams]
-    });
-  }
-}
+async function saveDay(date, uid) {
+  const day = days[date];
+  if (!day) return;
 
-async function deleteRecipeFromDB(id) {
-  await tursoDb.execute({ sql: "DELETE FROM recipes WHERE id = ?", args: [id] });
-  await tursoDb.execute({ sql: "DELETE FROM recipe_items WHERE recipe_id = ?", args: [id] });
+  try {
+    // 1. Гарантируем, что запись дня существует
+    await tursoDb.execute({
+      sql: `INSERT INTO days (date, user_id, deducted) 
+            VALUES (?, ?, ?) 
+            ON CONFLICT(date, user_id) DO UPDATE SET deducted = excluded.deducted`,
+      args: [date, uid, day.deducted ? 1 : 0]
+    });
+
+    // 2. Удаляем ВСЕ старые meal_items для этого пользователя
+    await tursoDb.execute({
+      sql: `DELETE FROM meal_items WHERE meal_id IN (
+              SELECT id FROM meals WHERE user_id = ?
+            )`,
+      args: [uid]
+    });
+
+    // 3. Удаляем ВСЕ старые приёмы пищи для этого пользователя
+    await tursoDb.execute({ 
+      sql: "DELETE FROM meals WHERE user_id = ?", 
+      args: [uid] 
+    });
+
+    // 4. Получаем актуальные ID профилей и продуктов
+    const [profRes, prodRes] = await Promise.all([
+      tursoDb.execute({ sql: "SELECT id FROM profiles WHERE user_id = ?", args: [uid] }),
+      tursoDb.execute({ sql: "SELECT id FROM products WHERE user_id = ?", args: [uid] })
+    ]);
+    const validProfileIds = new Set(profRes.rows.map(r => String(r.id)));
+    const validProductIds = new Set(prodRes.rows.map(r => String(r.id)));
+
+    // 5. Вставляем ВСЕ дни пользователя заново
+    for (const d of Object.keys(days)) {
+      const dayObj = days[d];
+      if (!dayObj || !dayObj.meals) continue;
+
+      // Гарантируем, что день существует
+      await tursoDb.execute({
+        sql: `INSERT INTO days (date, user_id, deducted) 
+              VALUES (?, ?, ?) 
+              ON CONFLICT(date, user_id) DO UPDATE SET deducted = excluded.deducted`,
+        args: [d, uid, dayObj.deducted ? 1 : 0]
+      });
+
+      for (const meal of dayObj.meals) {
+        // Вставляем meal (OR REPLACE на случай конфликта ID)
+        await tursoDb.execute({
+          sql: `INSERT OR REPLACE INTO meals (id, date, user_id, name, time, dish, recipe, image_url, saved_to_shopping) 
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          args: [meal.id, d, uid, meal.name, meal.time, meal.dish, meal.recipe, meal.imageUrl, meal.savedToShopping ? 1 : 0]
+        });
+
+        if (meal.userItems) {
+          for (const [profileId, items] of Object.entries(meal.userItems)) {
+            const profileIdStr = String(profileId);
+            if (!validProfileIds.has(profileIdStr)) continue;
+            for (const item of items) {
+              const productIdStr = String(item.productId);
+              if (!productIdStr || productIdStr === 'undefined' || !validProductIds.has(productIdStr)) continue;
+              await tursoDb.execute({
+                sql: "INSERT INTO meal_items (id, meal_id, profile_id, product_id, grams) VALUES (?, ?, ?, ?, ?)",
+                args: [newId(), meal.id, profileIdStr, productIdStr, item.grams]
+              });
+            }
+          }
+        }
+      }
+    }
+  } catch (e) {
+    console.error("Ошибка в saveDay:", e);
+    throw e;
+  }
 }
 
 // Универсальная функция сохранения (вызывается после изменений в UI)

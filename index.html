@@ -1546,13 +1546,21 @@ window.checkoutProduct = async (id) => {
   const boughtQty = parseFloat(p.qty) || 0;
   if (boughtQty <= 0) return;
 
-  // Добавляем к остаткам (в штуках или граммах)
-  p.stock = (parseFloat(p.stock) || 0) + boughtQty;
+  // 1. Добавляем купленное на остаток (переводим пачки в штуки)
+  let stockToAdd = boughtQty;
+  if (isPackaged(p)) {
+    stockToAdd = boughtQty * p.piecesPerPack;
+  }
   
-  // Обнуляем список покупок
+  p.stock = (parseFloat(p.stock) || 0) + stockToAdd;
   p.qty = 0;
   
   await persist();
+  
+  // 2. 🔥 СРАЗУ СПИСЫВАЕМ ТО, ЧТО ЗАПЛАНИРОВАНО НА СЕГОДНЯ
+  // Это заставит остаток сразу показать 8 яиц или 300 г кукурузы.
+  autoDeductPastDays();
+  
   renderShoppingList(); 
   renderProducts(); 
   renderStock();
@@ -2097,7 +2105,7 @@ window.saveMeal = async (mealId) => {
   if (!meal) return;
   if (viewingUserId) { alert('Режим просмотра. Сохранение недоступно.'); return; }
 
-  // Собираем все продукты из этого приёма пищи (суммируем по всем профилям)
+  // Собираем все продукты из этого приёма пищи
   const productGrams = {};
   Object.values(meal.userItems || {}).forEach(items => {
     items.forEach(it => {
@@ -2117,26 +2125,32 @@ window.saveMeal = async (mealId) => {
 
     const gramsNeeded = productGrams[pid];
     
-    // 🔥 ПЕРЕВОДИМ В ПЕРВИЧНЫЕ ЕДИНИЦЫ (ШТУКИ ИЛИ ГРАММЫ)
-    let primaryNeeded;
+    // 1. Переводим граммы в первичные единицы (штуки или граммы)
+    let primaryNeeded = gramsNeeded;
     if (product.unitType === 'pc' && product.gramPerPiece > 0) {
       primaryNeeded = gramsNeeded / product.gramPerPiece; // в штуках
-    } else {
-      primaryNeeded = gramsNeeded; // в граммах (для весовых)
     }
 
-    // Смотрим, сколько уже есть на остатках
     const stock = parseFloat(product.stock) || 0;
-    const deficit = primaryNeeded - stock;
+    const deficit = primaryNeeded - stock; // Сколько не хватает (в штуках или граммах)
 
     if (deficit > 0) {
-      // Если не хватает — добавляем в список покупок
-      // Штучные товары покупаются ЦЕЛЫМИ штуками (Math.ceil)
-      let qtyToAdd = product.unitType === 'pc' ? Math.ceil(deficit) : deficit;
+      let qtyToAdd = 0;
       
+      if (isPackaged(product)) {
+        // Если это упаковка (например, яйца 10 шт) — считаем целые пачки
+        qtyToAdd = Math.ceil(deficit / product.piecesPerPack);
+      } else if (product.unitType === 'pc') {
+        // Если штучный (например, кукуруза 340 г) — считаем целые штуки
+        qtyToAdd = Math.ceil(deficit);
+      } else {
+        // Если весовой — просто граммы
+        qtyToAdd = deficit;
+      }
+
       product.qty = (parseFloat(product.qty) || 0) + qtyToAdd;
       
-      const unitLabel = product.unitType === 'pc' ? 'шт' : 'г';
+      const unitLabel = isPackaged(product) ? 'упак.' : (product.unitType === 'pc' ? 'шт' : 'г');
       summary += `• ${product.name}: +${qtyToAdd.toFixed(2)} ${unitLabel}\n`;
     }
   }
@@ -2162,7 +2176,7 @@ function autoDeductPastDays() {
   let deducted = false;
 
   for (const date of Object.keys(days)) {
-    if (date > today) continue; 
+    if (date > today) continue; // Берем только прошедшие и сегодняшний день
     
     const day = days[date];
     if (!day || !day.meals) continue;
@@ -2186,25 +2200,27 @@ function autoDeductPastDays() {
       const product = products.find(x => String(x.id) === String(pid));
       if (!product) return;
       
-      // Переводим нужные граммы в первичные единицы (штуки или граммы)
-      let primaryNeeded;
+      // Переводим нужные граммы в штуки (если товар штучный)
+      let primaryNeeded = grams;
       if (product.unitType === 'pc' && product.gramPerPiece > 0) {
         primaryNeeded = grams / product.gramPerPiece;
-      } else {
-        primaryNeeded = grams;
       }
 
       const stock = parseFloat(product.stock) || 0;
 
       if (stock >= primaryNeeded) {
-        // Хватает остатков — списываем
+        // Хватает — списываем
         product.stock = stock - primaryNeeded;
       } else {
-        // Не хватает — списываем то, что есть (в 0), а дефицит кидаем в список покупок
+        // Не хватает — списываем то, что есть (в 0), а дефицит в список покупок
         const deficit = primaryNeeded - stock;
         product.stock = 0;
         
-        let qtyToAdd = product.unitType === 'pc' ? Math.ceil(deficit) : deficit;
+        let qtyToAdd = 0;
+        if (isPackaged(product)) qtyToAdd = Math.ceil(deficit / product.piecesPerPack);
+        else if (product.unitType === 'pc') qtyToAdd = Math.ceil(deficit);
+        else qtyToAdd = deficit;
+
         product.qty = (parseFloat(product.qty) || 0) + qtyToAdd;
       }
     });

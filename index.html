@@ -493,12 +493,14 @@ th{background:#f8fafc;font-weight:600;font-size:.85rem}
 
 <script type="module">
 import {
-  auth,
+  auth, db,
   createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged,
   updateEmail, updatePassword, reauthenticateWithCredential, EmailAuthProvider,
   doc, getDoc, setDoc,
   collection, getDocs
 } from './firebase-config.js';
+
+import { db as tursoDb } from './turso-db.js';
 
 // Подключаем Turso для хранения продуктов, рецептов и меню
 import { db as tursoDb } from './turso-db.js';

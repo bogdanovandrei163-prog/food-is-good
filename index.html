@@ -1486,21 +1486,24 @@ window.addToShoppingList = () => {
   updateShopUnitHint();
 };
 
-window.checkoutProduct = (id) => {
+window.checkoutProduct = async (id) => {
   const p = products.find(x => String(x.id) === String(id));
   if (!p) return;
-  if (isPackaged(p)) {
-    const totalPieces = getPackagedTotalPiecesToBuy(p);
-    if (totalPieces <= 0) return;
-    const packages = Math.ceil(totalPieces / p.piecesPerPack);
-    const piecesToBuy = packages * p.piecesPerPack;
-    p.stock = (parseFloat(p.stock) || 0) + piecesToBuy;
-    p.qty = 0;
-  } else {
-    p.stock = (parseFloat(p.stock) || 0) + (parseFloat(p.qty) || 0);
-    p.qty = 0;
-  }
-  persist(); renderShoppingList(); renderProducts(); renderStock();
+  
+  // Количество, которое мы купили
+  const boughtQty = parseFloat(p.qty) || 0;
+  if (boughtQty <= 0) return;
+
+  // Добавляем к остаткам
+  p.stock = (parseFloat(p.stock) || 0) + boughtQty;
+  
+  // Обнуляем список покупок для этого продукта
+  p.qty = 0;
+  
+  await persist();
+  renderShoppingList(); 
+  renderProducts(); 
+  renderStock();
 };
 
 window.removeFromShoppingList = (id) => {
@@ -2027,40 +2030,57 @@ window.updateMealInputHint = (mealId, profileId) => {
 };
 
 /* ============ СОХРАНЕНИЕ ПРИЁМА ПИЩИ ============ */
-window.saveMeal = (mealId) => {
+window.saveMeal = async (mealId) => {
   const meal = findMeal(mealId);
   if (!meal) return;
+  if (viewingUserId) { alert('Режим просмотра. Сохранение недоступно.'); return; }
+
+  // Собираем все продукты из этого приёма пищи (суммируем по всем профилям)
   const productGrams = {};
   Object.values(meal.userItems || {}).forEach(items => {
-    items.forEach(it => { productGrams[it.productId] = (productGrams[it.productId] || 0) + it.grams; });
+    items.forEach(it => {
+      productGrams[it.productId] = (productGrams[it.productId] || 0) + it.grams;
+    });
   });
+
   const ids = Object.keys(productGrams);
   if (ids.length === 0) { alert('В этом приёме пищи нет продуктов.'); return; }
-  if (meal.savedToShopping && !confirm('Этот приём пищи уже сохранялся. Сохранить повторно?')) return;
+  if (meal.savedToShopping && !confirm('Этот приём пищи уже сохранялся. Добавить продукты в список покупок ещё раз?')) return;
 
-  let summary = 'Сохранено:\n';
-  let packagedSkipped = 0;
-  ids.forEach(pid => {
+  let summary = 'Добавлено в список покупок:\n';
+  
+  for (const pid of ids) {
     const product = products.find(x => String(x.id) === String(pid));
-    if (!product) return;
-    if (isPackaged(product)) {
-      // Упакованные товары рассчитываются автоматически по плану меню.
-      packagedSkipped++;
-      return;
-    }
+    if (!product) continue;
+
     const grams = productGrams[pid];
-    const qtyToAdd = (product.unitType === 'pc' && product.gramPerPiece > 0)
-      ? grams / product.gramPerPiece
-      : grams;
+    // Переводим граммы в нативные единицы продукта (штуки или кг/г)
+    let qtyToAdd;
+    if (product.unitType === 'pc' && product.gramPerPiece > 0) {
+      qtyToAdd = grams / product.gramPerPiece; // в штуках
+    } else if (product.unitType === 'weight' && product.subUnit === 'kg') {
+      qtyToAdd = grams; // в граммах (qty хранится в граммах для весовых)
+    } else {
+      qtyToAdd = grams; // в граммах
+    }
+
+    // Добавляем в список покупок (поле qty)
     product.qty = (parseFloat(product.qty) || 0) + qtyToAdd;
-    product.stock = (parseFloat(product.stock) || 0) + qtyToAdd;
-    summary += `• ${product.name}: +${qtyToAdd.toFixed(2)} ${product.unitType === 'pc' ? 'шт' : 'г'}\n`;
-  });
-  if (packagedSkipped > 0) {
-    summary += `\nУпакованные товары (${packagedSkipped} шт.) учтены автоматически по плану меню — их не нужно сохранять, они появятся в «Списке покупок» сами.`;
+    
+    // Формируем сообщение для пользователя
+    const unitLabel = product.unitType === 'pc' ? 'шт' : (product.subUnit === 'kg' ? 'г' : 'г');
+    summary += `• ${product.name}: +${qtyToAdd.toFixed(2)} ${unitLabel}\n`;
   }
+
   meal.savedToShopping = true;
-  persist(); renderShoppingList(); renderProducts(); renderStock(); renderMenu();
+  
+  // Сохраняем изменения в базу (продукты и меню)
+  await persist(); 
+  
+  renderShoppingList(); 
+  renderProducts(); 
+  renderMenu();
+  
   alert(summary);
 };
 
@@ -2069,29 +2089,71 @@ function autoDeductPastDays() {
   if (viewingUserId) return;
   const today = toISO(new Date());
   let deducted = false;
+
+  // Проходим только по дням, которые не в будущем
   for (const date of Object.keys(days)) {
-    if (date >= today) continue;
+    if (date > today) continue; 
+    
     const day = days[date];
     if (!day || !day.meals) continue;
-    if (day.deducted || day.closed) continue;
+    if (day.deducted) continue; // Уже списывали
+
     const hasItems = day.meals.some(m => m.userItems && Object.values(m.userItems).some(arr => arr.length > 0));
     if (!hasItems) continue;
+
+    // Собираем все продукты за день
     const productGrams = {};
     day.meals.forEach(meal => {
       Object.values(meal.userItems || {}).forEach(items => {
-        items.forEach(it => { productGrams[it.productId] = (productGrams[it.productId] || 0) + it.grams; });
+        items.forEach(it => { 
+          productGrams[it.productId] = (productGrams[it.productId] || 0) + it.grams; 
+        });
       });
     });
+
+    // Списываем из остатков
     Object.entries(productGrams).forEach(([pid, grams]) => {
       const product = products.find(x => String(x.id) === String(pid));
       if (!product) return;
-      const qtyUsed = (product.unitType === 'pc' && product.gramPerPiece > 0) ? grams / product.gramPerPiece : grams;
-      product.stock = (parseFloat(product.stock) || 0) - qtyUsed;
+      
+      // Переводим в нативные единицы (штуки или граммы)
+      let qtyUsed;
+      if (product.unitType === 'pc' && product.gramPerPiece > 0) {
+        qtyUsed = grams / product.gramPerPiece;
+      } else {
+        qtyUsed = grams;
+      }
+
+      const stock = parseFloat(product.stock) || 0;
+
+      if (stock >= qtyUsed) {
+        // Хватает остатков — просто списываем
+        product.stock = stock - qtyUsed;
+      } else {
+        // Не хватает — списываем то, что есть (в 0), а дефицит уходит в список покупок
+        const deficit = qtyUsed - stock;
+        product.stock = 0;
+        
+        // Добавляем дефицит в список покупок (qty)
+        // Для штучных товаров округляем вверх до целого
+        if (product.unitType === 'pc') {
+          product.qty = (parseFloat(product.qty) || 0) + Math.ceil(deficit);
+        } else {
+          product.qty = (parseFloat(product.qty) || 0) + deficit;
+        }
+      }
     });
+    
     day.deducted = true;
     deducted = true;
   }
-  if (deducted) { persist(); renderStock(); renderProducts(); renderShoppingList(); }
+  
+  if (deducted) { 
+    persist(); 
+    renderStock(); 
+    renderProducts(); 
+    renderShoppingList(); 
+  }
 }
 
 /* ============ DAILY MENU ============ */
@@ -2374,7 +2436,10 @@ function showSection() {
   menuDay = current==='menu' && isDate(day) ? day : null;
   menuWeek = current==='menu' && isDate(week) ? mondayOf(menuDay||week) : null;
   editingRecipes.clear();
-  if (current === 'menu' || current === 'new') autoDeductPastDays();
+  
+  // ВАЖНО: Автосписание теперь срабатывает ТОЛЬКО для раздела "Меню на сегодня" (#new)
+  if (current === 'new') autoDeductPastDays();
+  
   if (current === 'menu') renderMenu();
   else if (current === 'shopping') renderShoppingList();
   else if (current === 'stock') renderStock();

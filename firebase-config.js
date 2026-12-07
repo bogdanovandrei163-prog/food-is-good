@@ -1,8 +1,7 @@
 // firebase-config.js
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
 import { 
-  getAuth, 
-  setPersistence, 
+  initializeAuth, 
   browserLocalPersistence,
   createUserWithEmailAndPassword, 
   signInWithEmailAndPassword, 
@@ -37,13 +36,13 @@ const firebaseConfig = {
 };
 
 const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
-const db = getFirestore(app);
 
-// Явно указываем, что сессия должна сохраняться в localStorage
-setPersistence(auth, browserLocalPersistence).catch(err => {
-  console.error("Ошибка настройки персистентности:", err);
+// Инициализируем Auth сразу с настройкой сохранения сессии в localStorage
+const auth = initializeAuth(app, {
+  persistence: browserLocalPersistence
 });
+
+const db = getFirestore(app);
 
 // Экспортируем все необходимые функции
 export { 

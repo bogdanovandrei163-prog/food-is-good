@@ -4,6 +4,12 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Мой планировщик питания</title>
+  
+  <!-- Ускорение загрузки: браузер начнёт качать эти модули параллельно -->
+<link rel="modulepreload" href="./firebase-config.js">
+<link rel="modulepreload" href="./turso-db.js">
+<link rel="modulepreload" href="./libsql-web.js">
+  
 <style>
 :root{--bg:#f4f7f6;--card-bg:#fff;--text:#2c3e50;--accent:#3498db;--accent-hover:#2980b9;--border:#e0e6ed;--danger:#e74c3c;--success:#2ecc71}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -584,8 +590,22 @@ function compressImage(file) {
 /* ============ ЗАГРУЗКА ДАННЫХ ИЗ TURSO ============ */
 async function loadUserData(uid) {
   try {
-    // 1. Загружаем профили
-    const profRes = await tursoDb.execute({ sql: "SELECT * FROM profiles WHERE user_id = ?", args: [uid] });
+    // Параллельно загружаем все данные из Turso (быстрее, чем по очереди)
+    const [profRes, prodRes, daysRes, mealsRes, itemsRes] = await Promise.all([
+      tursoDb.execute({ sql: "SELECT * FROM profiles WHERE user_id = ?", args: [uid] }),
+      tursoDb.execute({ sql: "SELECT * FROM products WHERE user_id = ?", args: [uid] }),
+      tursoDb.execute({ sql: "SELECT * FROM days WHERE user_id = ?", args: [uid] }),
+      tursoDb.execute({ 
+        sql: "SELECT m.* FROM meals m JOIN days d ON m.date = d.date AND m.user_id = d.user_id WHERE m.user_id = ?", 
+        args: [uid] 
+      }),
+      tursoDb.execute({ 
+        sql: "SELECT mi.* FROM meal_items mi JOIN meals m ON mi.meal_id = m.id WHERE m.user_id = ?", 
+        args: [uid] 
+      })
+    ]);
+
+    // 1. Обрабатываем профили
     if (profRes.rows.length > 0) {
       profiles = profRes.rows.map(r => ({
         id: r.id, name: r.name, sex: r.sex, age: r.age, height: r.height, weight: r.weight, activity: r.activity, goal: r.goal
@@ -595,34 +615,22 @@ async function loadUserData(uid) {
       await saveProfiles(uid);
     }
 
-    // 2. Загружаем продукты
-    const prodRes = await tursoDb.execute({ sql: "SELECT * FROM products WHERE user_id = ?", args: [uid] });
+    // 2. Обрабатываем продукты
     products = prodRes.rows.map(r => ({
       id: r.id, name: r.name, store: r.store, protein: r.protein, fiber: r.fiber, kcal: r.kcal,
       unitType: r.unit_type, subUnit: r.sub_unit, price: r.price, gramPerPiece: r.gram_per_piece,
       piecesPerPack: r.pieces_per_pack, imageUrl: r.image_url, qty: r.qty, stock: r.stock
     }));
 
-    // 3. Загружаем дни и приёмы пищи
+    // 3. Обрабатываем дни и приёмы пищи
     days = {};
-    const daysRes = await tursoDb.execute({ sql: "SELECT * FROM days WHERE user_id = ?", args: [uid] });
-    const mealsRes = await tursoDb.execute({ 
-      sql: "SELECT m.* FROM meals m JOIN days d ON m.date = d.date AND m.user_id = d.user_id WHERE m.user_id = ?", 
-      args: [uid] 
-    });
-    const itemsRes = await tursoDb.execute({ 
-      sql: "SELECT mi.* FROM meal_items mi JOIN meals m ON mi.meal_id = m.id WHERE m.user_id = ?", 
-      args: [uid] 
-    });
-
-    // Собираем меню обратно в объекты
     daysRes.rows.forEach(d => {
       days[d.date] = { deducted: !!d.deducted, meals: [] };
     });
 
     mealsRes.rows.forEach(m => {
       if (!days[m.date]) return;
-      const mealItems = { }; // profileId -> items[]
+      const mealItems = {};
       itemsRes.rows.filter(i => i.meal_id === m.id).forEach(i => {
         if (!mealItems[i.profile_id]) mealItems[i.profile_id] = [];
         mealItems[i.profile_id].push({ productId: i.product_id, grams: i.grams });

@@ -1689,17 +1689,40 @@ window.removeRecipeIngredient = (idx) => {
 
 window.handleRecipeSave = async (event) => {
   event.preventDefault();
-  // ... (сбор данных data остается как было) ...
+  
+  // 1. Получаем ID из скрытого поля (пустая строка, если это новый рецепт)
+  const id = document.getElementById('editRecipeId').value;
+  
+  // 2. Собираем данные из полей формы
+  const name = document.getElementById('editRecipeName').value.trim();
+  const category = document.getElementById('editRecipeCategory').value;
+  const description = document.getElementById('editRecipeDesc').value.trim();
+  const imageUrl = document.getElementById('editRecipeImageUrl').value;
+  
+  if (!name) { alert('Введите название рецепта'); return; }
+
+  // 3. Формируем объект рецепта
   const recipeObj = {
-    id: id || newId(),
-    ...data
+    id: id || newId(), // Если id пустое, генерируем новое
+    name: name,
+    category: category,
+    description: description,
+    imageUrl: imageUrl,
+    authorId: auth.currentUser.uid,
+    authorEmail: auth.currentUser.email,
+    items: tempRecipeItems.map(it => ({ productId: it.productId, grams: it.grams }))
   };
+
+  // 4. Сохраняем в Turso
   try {
     await saveRecipeToDB(recipeObj);
-    await loadGlobalRecipes();
+    await loadGlobalRecipes(); // Перезагружаем список из базы
     closeRecipeModal();
     renderRecipes();
-  } catch (e) { console.error(e); alert('Ошибка сохранения рецепта: ' + e.message); }
+  } catch (e) { 
+    console.error(e); 
+    alert('Ошибка сохранения рецепта: ' + e.message); 
+  }
 };
 
 window.deleteRecipe = async (id) => {

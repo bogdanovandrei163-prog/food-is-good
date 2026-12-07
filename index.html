@@ -697,23 +697,31 @@ async function deleteProductFromDB(id) {
 async function saveDay(date, uid) {
   const day = days[date];
   if (!day) return;
-  // Сохраняем день (deducted)
+
+  // 1. Гарантируем, что запись дня существует (это решит FOREIGN KEY constraint)
+  // Если её нет, она создастся. Если есть — обновится флаг deducted.
   await tursoDb.execute({
-    sql: "INSERT INTO days (date, user_id, deducted) VALUES (?, ?, ?) ON CONFLICT(date, user_id) DO UPDATE SET deducted=excluded.deducted",
+    sql: `INSERT INTO days (date, user_id, deducted) 
+          VALUES (?, ?, ?) 
+          ON CONFLICT(date, user_id) DO UPDATE SET deducted = excluded.deducted`,
     args: [date, uid, day.deducted ? 1 : 0]
   });
   
-  // Удаляем старые приемы пищи и элементы для этого дня (каскадное удаление сработает, но подстрахуемся)
-  await tursoDb.execute({ sql: "DELETE FROM meals WHERE date = ? AND user_id = ?", args: [date, uid] });
+  // 2. Удаляем старые приемы пищи для этого дня (каскадное удаление удалит и meal_items)
+  await tursoDb.execute({ 
+    sql: "DELETE FROM meals WHERE date = ? AND user_id = ?", 
+    args: [date, uid] 
+  });
   
-  // Сохраняем приемы пищи
+  // 3. Сохраняем приемы пищи
   for (const meal of day.meals) {
     await tursoDb.execute({
-      sql: "INSERT INTO meals (id, date, user_id, name, time, dish, recipe, image_url, saved_to_shopping) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      sql: `INSERT INTO meals (id, date, user_id, name, time, dish, recipe, image_url, saved_to_shopping) 
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [meal.id, date, uid, meal.name, meal.time, meal.dish, meal.recipe, meal.imageUrl, meal.savedToShopping ? 1 : 0]
     });
     
-    // Сохраняем продукты в приеме
+    // 4. Сохраняем продукты в приеме
     if (meal.userItems) {
       for (const [profileId, items] of Object.entries(meal.userItems)) {
         for (const item of items) {

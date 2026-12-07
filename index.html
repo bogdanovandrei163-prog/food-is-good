@@ -745,14 +745,12 @@ async function saveDay(date, uid) {
   if (!day) return;
 
   try {
-    // 1. Удаляем старые meal_items и meals для этого пользователя
+    // 1. Гарантируем, что день существует
     await tursoDb.execute({
-      sql: `DELETE FROM meal_items WHERE meal_id IN (SELECT id FROM meals WHERE user_id = ?)`,
-      args: [uid]
-    });
-    await tursoDb.execute({ 
-      sql: "DELETE FROM meals WHERE user_id = ?", 
-      args: [uid] 
+      sql: `INSERT INTO days (date, user_id, deducted) 
+            VALUES (?, ?, ?) 
+            ON CONFLICT(date, user_id) DO UPDATE SET deducted = excluded.deducted`,
+      args: [date, uid, day.deducted ? 1 : 0]
     });
 
     // 2. Получаем актуальные ID профилей и продуктов
@@ -763,45 +761,37 @@ async function saveDay(date, uid) {
     const validProfileIds = new Set(profRes.rows.map(r => String(r.id)));
     const validProductIds = new Set(prodRes.rows.map(r => String(r.id)));
 
-    // 3. Вставляем ВСЕ дни пользователя заново
-    for (const d of Object.keys(days)) {
-      const dayObj = days[d];
-      if (!dayObj || !dayObj.meals) continue;
+    // 3. Проходим по всем приёмам пищи в этом дне
+    for (const meal of day.meals) {
+      if (!meal.id) meal.id = newId();
 
-      // Гарантируем, что день существует в таблице days (решает FOREIGN KEY)
+      // 🔥 ВАЖНО: Сначала удаляем старые meal_items для этого meal
       await tursoDb.execute({
-        sql: `INSERT INTO days (date, user_id, deducted) VALUES (?, ?, ?) 
-              ON CONFLICT(date, user_id) DO UPDATE SET deducted = excluded.deducted`,
-        args: [d, uid, dayObj.deducted ? 1 : 0]
+        sql: "DELETE FROM meal_items WHERE meal_id = ?",
+        args: [meal.id]
       });
 
-      for (const meal of dayObj.meals) {
-        // 🔥 Генерируем новый ID для meal, чтобы избежать конфликтов между днями
-        const newMealId = newId();
-        meal.id = newMealId; // Обновляем ID в памяти, чтобы UI не сломался
+      // Теперь безопасно вставляем/обновляем meal (INSERT OR REPLACE сработает без ошибок)
+      await tursoDb.execute({
+        sql: `INSERT OR REPLACE INTO meals (id, date, user_id, name, time, dish, recipe, image_url, saved_to_shopping) 
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        args: [meal.id, date, uid, meal.name, meal.time, meal.dish, meal.recipe, meal.imageUrl, meal.savedToShopping ? 1 : 0]
+      });
 
-        // Вставляем meal
-        await tursoDb.execute({
-          sql: `INSERT INTO meals (id, date, user_id, name, time, dish, recipe, image_url, saved_to_shopping) 
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          args: [newMealId, d, uid, meal.name, meal.time, meal.dish, meal.recipe, meal.imageUrl, meal.savedToShopping ? 1 : 0]
-        });
-
-        // Вставляем meal_items
-        if (meal.userItems) {
-          for (const [profileId, items] of Object.entries(meal.userItems)) {
-            const profileIdStr = String(profileId);
-            if (!validProfileIds.has(profileIdStr)) continue;
+      // Вставляем новые meal_items
+      if (meal.userItems) {
+        for (const [profileId, items] of Object.entries(meal.userItems)) {
+          const profileIdStr = String(profileId);
+          if (!validProfileIds.has(profileIdStr)) continue;
+          
+          for (const item of items) {
+            const productIdStr = String(item.productId);
+            if (!validProductIds.has(productIdStr)) continue;
             
-            for (const item of items) {
-              const productIdStr = String(item.productId);
-              if (!validProductIds.has(productIdStr)) continue;
-              
-              await tursoDb.execute({
-                sql: "INSERT INTO meal_items (id, meal_id, profile_id, product_id, grams) VALUES (?, ?, ?, ?, ?)",
-                args: [newId(), newMealId, profileIdStr, productIdStr, item.grams]
-              });
-            }
+            await tursoDb.execute({
+              sql: "INSERT INTO meal_items (id, meal_id, profile_id, product_id, grams) VALUES (?, ?, ?, ?, ?)",
+              args: [newId(), meal.id, profileIdStr, productIdStr, item.grams]
+            });
           }
         }
       }
@@ -818,15 +808,20 @@ async function persist() {
   try {
     await saveProfiles(uid);
     for (const p of products) await saveProduct(p, uid);
-    // Сохраняем только измененные дни (в учебных целях сохраняем все текущие в памяти)
+    
+    // Сохраняем дни по очереди, перехватывая ошибки
     for (const date of Object.keys(days)) {
-        if (days[date].meals.length > 0) await saveDay(date, uid);
+      if (days[date].meals.length > 0) {
+        try {
+          await saveDay(date, uid);
+        } catch (err) {
+          console.error(`Не удалось сохранить день ${date}:`, err);
+          // Не прерываем цикл, идём к следующему дню
+        }
+      }
     }
-    // Синхронизация публичного профиля (осталась в Firebase)
-    // await setDoc(doc(db, 'publicUsers', uid), { name: authProfile.name, email: currentUser.email, birthDate: authProfile.birthDate });
   } catch (e) {
     console.error("Ошибка сохранения в Turso:", e);
-    alert("Ошибка сохранения данных!");
   }
 }
 

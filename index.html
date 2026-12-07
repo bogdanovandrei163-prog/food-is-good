@@ -2465,14 +2465,14 @@ window.addEventListener('hashchange', showSection);
 
 /* ============ INIT ============ */
 onAuthStateChanged(auth, async (user) => {
-  // Прячем экран загрузки, когда Firebase проверил сессию
+  // 1. Скрываем экран загрузки — Firebase уже проверил сессию
   document.getElementById('loadingScreen').style.display = 'none';
 
   if (user) {
+    // Пользователь авторизован
     currentUser = { id: user.uid, email: user.email };
     
     try {
-      // Загружаем публичный профиль
       const pubRef = doc(db, 'publicUsers', user.uid);
       const pubSnap = await getDoc(pubRef);
       if (pubSnap.exists()) {
@@ -2482,35 +2482,28 @@ onAuthStateChanged(auth, async (user) => {
         await setDoc(pubRef, authProfile);
       }
     } catch (e) {
-      console.error("Ошибка загрузки профиля:", e);
+      console.error("Ошибка профиля:", e);
       authProfile = { name: '', email: user.email, birthDate: '' };
     }
 
     try {
-      // Загружаем данные из Turso
       await loadUserData(user.uid);
       await loadGlobalRecipes();
-      
-      // Отрисовываем интерфейс
       updateHeaderUserName();
       renderAll();
       showSection();
       
-      // Показываем приложение, прячем авторизацию
       document.getElementById('app').classList.remove('hidden');
       document.getElementById('authScreen').classList.add('hidden');
-      
     } catch (error) {
-      console.error("Критическая ошибка при инициализации:", error);
-      // Если данные не загрузились, но пользователь авторизован,
-      // всё равно показываем приложение (хотя бы пустое), чтобы не выкидывать на вход
+      console.error("Ошибка загрузки данных:", error);
+      // Даже при ошибке данных не выкидываем на вход
       document.getElementById('app').classList.remove('hidden');
       document.getElementById('authScreen').classList.add('hidden');
-      alert("Не удалось загрузить данные. Попробуйте обновить страницу.");
     }
     
   } else {
-    // Пользователь НЕ авторизован
+    // Пользователь НЕ авторизован (сессии нет)
     currentUser = null;
     authProfile = { name: '', email: '', birthDate: '' };
     document.getElementById('app').classList.add('hidden');

@@ -1,11 +1,11 @@
 // turso-db.js
 import { createClient } from "https://esm.sh/@libsql/client@0.5.6/web";
 
-// Вставьте URL вашей базы данных
+// URL вашей базы данных
 const tursoUrl = "libsql://meal-planner-bogdanovandrei163-prog.aws-ap-southeast-2.turso.io";
 
-// Вставьте ваш НОВЫЙ токен доступа
-const tursoToken = "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJqdGkiOiJ3NDBpMGZGNkVmR21BQ1lkdjVVMVRBIiwib3JnX2lkIjoxMDAwMzI2NDk3fQ.romTZihunvwG6MHFaicmkt6oV7vBEMUQYDE-4CdFFm0pm6QfX9pNDGMgKXPbfro1QUDA4DGZHZsitOayb4HDCA";
+// ⚠️ ВСТАВЬТЕ СЮДА НОВЫЙ ТОКЕН (созданный после удаления старого)
+const tursoToken = "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJhIjoicnciLCJpYXQiOjE3OTY2MzMyMTIsImlkIjoiMDFhMjRiMzktYzkwMS03NjdiLTgxMmMtZTliMzY1NjQzM2U1Iiwia2lkIjoiSW5yeERHRXdHSmpmZ3M1c3hXT0tvenhibngtZmU4RU1QZ0VYOEprWE5IMCIsInJpZCI6Ijc5ZGFiOTdjLTUzNGEtNDdkZS04OWFlLWIwZWQ0M2UzMmQ5YyJ9.PvFbxNWZK8uSgXZW9Kc7zt7QLbAzSerBeDiXjwWhmgiXYMWGLXC6HuCc9MRdsFjGdj-5bQWAgHLp9SXczoAaAQ";
 
 export const db = createClient({
   url: tursoUrl,

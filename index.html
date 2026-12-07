@@ -1546,10 +1546,10 @@ window.checkoutProduct = async (id) => {
   const boughtQty = parseFloat(p.qty) || 0;
   if (boughtQty <= 0) return;
 
-  // Добавляем к остаткам
+  // Добавляем к остаткам (в штуках или граммах)
   p.stock = (parseFloat(p.stock) || 0) + boughtQty;
   
-  // Обнуляем список покупок для этого продукта
+  // Обнуляем список покупок
   p.qty = 0;
   
   await persist();
@@ -2115,23 +2115,30 @@ window.saveMeal = async (mealId) => {
     const product = products.find(x => String(x.id) === String(pid));
     if (!product) continue;
 
-    const grams = productGrams[pid];
+    const gramsNeeded = productGrams[pid];
     
-    // ПЕРЕВОДИМ В ТЕ ЕДИНИЦЫ, В КОТОРЫХ СОЗДАВАЛСЯ ПРОДУКТ
-    let qtyToAdd;
+    // 🔥 ПЕРЕВОДИМ В ПЕРВИЧНЫЕ ЕДИНИЦЫ (ШТУКИ ИЛИ ГРАММЫ)
+    let primaryNeeded;
     if (product.unitType === 'pc' && product.gramPerPiece > 0) {
-      qtyToAdd = grams / product.gramPerPiece; // в штуках
-    } else if (product.unitType === 'weight' && product.subUnit === 'kg') {
-      qtyToAdd = grams; // в граммах (для весовых qty хранится в граммах)
+      primaryNeeded = gramsNeeded / product.gramPerPiece; // в штуках
     } else {
-      qtyToAdd = grams; // в граммах
+      primaryNeeded = gramsNeeded; // в граммах (для весовых)
     }
 
-    // Добавляем в список покупок (поле qty)
-    product.qty = (parseFloat(product.qty) || 0) + qtyToAdd;
-    
-    const unitLabel = product.unitType === 'pc' ? 'шт' : (product.subUnit === 'kg' ? 'г' : 'г');
-    summary += `• ${product.name}: +${qtyToAdd.toFixed(2)} ${unitLabel}\n`;
+    // Смотрим, сколько уже есть на остатках
+    const stock = parseFloat(product.stock) || 0;
+    const deficit = primaryNeeded - stock;
+
+    if (deficit > 0) {
+      // Если не хватает — добавляем в список покупок
+      // Штучные товары покупаются ЦЕЛЫМИ штуками (Math.ceil)
+      let qtyToAdd = product.unitType === 'pc' ? Math.ceil(deficit) : deficit;
+      
+      product.qty = (parseFloat(product.qty) || 0) + qtyToAdd;
+      
+      const unitLabel = product.unitType === 'pc' ? 'шт' : 'г';
+      summary += `• ${product.name}: +${qtyToAdd.toFixed(2)} ${unitLabel}\n`;
+    }
   }
 
   meal.savedToShopping = true;
@@ -2141,7 +2148,11 @@ window.saveMeal = async (mealId) => {
   renderProducts(); 
   renderMenu();
   
-  alert(summary);
+  if (summary === 'Добавлено в список покупок:\n') {
+    alert('Все продукты уже есть на остатках в нужном количестве. Покупки не требуются.');
+  } else {
+    alert(summary);
+  }
 };
 
 /* ============ АВТОСПИСАНИЕ ============ */
@@ -2150,7 +2161,6 @@ function autoDeductPastDays() {
   const today = toISO(new Date());
   let deducted = false;
 
-  // Проходим только по дням, которые не в будущем
   for (const date of Object.keys(days)) {
     if (date > today) continue; 
     
@@ -2176,31 +2186,26 @@ function autoDeductPastDays() {
       const product = products.find(x => String(x.id) === String(pid));
       if (!product) return;
       
-      // Переводим в нативные единицы (штуки или граммы)
-      let qtyUsed;
+      // Переводим нужные граммы в первичные единицы (штуки или граммы)
+      let primaryNeeded;
       if (product.unitType === 'pc' && product.gramPerPiece > 0) {
-        qtyUsed = grams / product.gramPerPiece;
+        primaryNeeded = grams / product.gramPerPiece;
       } else {
-        qtyUsed = grams;
+        primaryNeeded = grams;
       }
 
       const stock = parseFloat(product.stock) || 0;
 
-      if (stock >= qtyUsed) {
-        // Хватает остатков — просто списываем
-        product.stock = stock - qtyUsed;
+      if (stock >= primaryNeeded) {
+        // Хватает остатков — списываем
+        product.stock = stock - primaryNeeded;
       } else {
-        // Не хватает — списываем то, что есть (в 0), а дефицит уходит в список покупок
-        const deficit = qtyUsed - stock;
+        // Не хватает — списываем то, что есть (в 0), а дефицит кидаем в список покупок
+        const deficit = primaryNeeded - stock;
         product.stock = 0;
         
-        // Добавляем дефицит в список покупок (qty)
-        // Для штучных товаров округляем вверх до целого
-        if (product.unitType === 'pc') {
-          product.qty = (parseFloat(product.qty) || 0) + Math.ceil(deficit);
-        } else {
-          product.qty = (parseFloat(product.qty) || 0) + deficit;
-        }
+        let qtyToAdd = product.unitType === 'pc' ? Math.ceil(deficit) : deficit;
+        product.qty = (parseFloat(product.qty) || 0) + qtyToAdd;
       }
     });
     

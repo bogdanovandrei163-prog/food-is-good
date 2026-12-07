@@ -745,29 +745,17 @@ async function saveDay(date, uid) {
   if (!day) return;
 
   try {
-    // 1. Гарантируем, что запись дня существует
+    // 1. Удаляем старые meal_items и meals для этого пользователя
     await tursoDb.execute({
-      sql: `INSERT INTO days (date, user_id, deducted) 
-            VALUES (?, ?, ?) 
-            ON CONFLICT(date, user_id) DO UPDATE SET deducted = excluded.deducted`,
-      args: [date, uid, day.deducted ? 1 : 0]
-    });
-
-    // 2. Удаляем ВСЕ старые meal_items для этого пользователя
-    await tursoDb.execute({
-      sql: `DELETE FROM meal_items WHERE meal_id IN (
-              SELECT id FROM meals WHERE user_id = ?
-            )`,
+      sql: `DELETE FROM meal_items WHERE meal_id IN (SELECT id FROM meals WHERE user_id = ?)`,
       args: [uid]
     });
-
-    // 3. Удаляем ВСЕ старые приёмы пищи для этого пользователя
     await tursoDb.execute({ 
       sql: "DELETE FROM meals WHERE user_id = ?", 
       args: [uid] 
     });
 
-    // 4. Получаем актуальные ID профилей и продуктов
+    // 2. Получаем актуальные ID профилей и продуктов
     const [profRes, prodRes] = await Promise.all([
       tursoDb.execute({ sql: "SELECT id FROM profiles WHERE user_id = ?", args: [uid] }),
       tursoDb.execute({ sql: "SELECT id FROM products WHERE user_id = ?", args: [uid] })
@@ -775,63 +763,44 @@ async function saveDay(date, uid) {
     const validProfileIds = new Set(profRes.rows.map(r => String(r.id)));
     const validProductIds = new Set(prodRes.rows.map(r => String(r.id)));
 
-    // 5. Вставляем ВСЕ дни пользователя заново
+    // 3. Вставляем ВСЕ дни пользователя заново
     for (const d of Object.keys(days)) {
       const dayObj = days[d];
       if (!dayObj || !dayObj.meals) continue;
 
-      // Гарантируем, что день существует
-      try {
-        await tursoDb.execute({
-          sql: `INSERT INTO days (date, user_id, deducted) 
-                VALUES (?, ?, ?) 
-                ON CONFLICT(date, user_id) DO UPDATE SET deducted = excluded.deducted`,
-          args: [d, uid, dayObj.deducted ? 1 : 0]
-        });
-      } catch (dayErr) {
-        console.error(`Ошибка вставки дня ${d}:`, dayErr);
-        throw dayErr;
-      }
+      // Гарантируем, что день существует в таблице days (решает FOREIGN KEY)
+      await tursoDb.execute({
+        sql: `INSERT INTO days (date, user_id, deducted) VALUES (?, ?, ?) 
+              ON CONFLICT(date, user_id) DO UPDATE SET deducted = excluded.deducted`,
+        args: [d, uid, dayObj.deducted ? 1 : 0]
+      });
 
       for (const meal of dayObj.meals) {
-        // 🔥 ГЕНЕРИРУЕМ НОВЫЙ ID для каждого meal, чтобы избежать конфликтов между днями
+        // 🔥 Генерируем новый ID для meal, чтобы избежать конфликтов между днями
         const newMealId = newId();
-        meal.id = newMealId; // Обновляем id в памяти
+        meal.id = newMealId; // Обновляем ID в памяти, чтобы UI не сломался
 
-        // Вставляем meal с новым id
-        try {
-          await tursoDb.execute({
-            sql: `INSERT INTO meals (id, date, user_id, name, time, dish, recipe, image_url, saved_to_shopping) 
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            args: [newMealId, d, uid, meal.name, meal.time, meal.dish, meal.recipe, meal.imageUrl, meal.savedToShopping ? 1 : 0]
-          });
-        } catch (mealErr) {
-          console.error(`Ошибка вставки meal ${newMealId} (${meal.name}) для дня ${d}:`, mealErr);
-          throw mealErr;
-        }
+        // Вставляем meal
+        await tursoDb.execute({
+          sql: `INSERT INTO meals (id, date, user_id, name, time, dish, recipe, image_url, saved_to_shopping) 
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          args: [newMealId, d, uid, meal.name, meal.time, meal.dish, meal.recipe, meal.imageUrl, meal.savedToShopping ? 1 : 0]
+        });
 
+        // Вставляем meal_items
         if (meal.userItems) {
           for (const [profileId, items] of Object.entries(meal.userItems)) {
             const profileIdStr = String(profileId);
-            if (!validProfileIds.has(profileIdStr)) {
-              console.warn(`Пропущен профиль ${profileIdStr}: не найден`);
-              continue;
-            }
+            if (!validProfileIds.has(profileIdStr)) continue;
+            
             for (const item of items) {
               const productIdStr = String(item.productId);
-              if (!productIdStr || productIdStr === 'undefined' || !validProductIds.has(productIdStr)) {
-                console.warn(`Пропущен продукт ${productIdStr}: не найден`);
-                continue;
-              }
-              try {
-                await tursoDb.execute({
-                  sql: "INSERT INTO meal_items (id, meal_id, profile_id, product_id, grams) VALUES (?, ?, ?, ?, ?)",
-                  args: [newId(), newMealId, profileIdStr, productIdStr, item.grams]
-                });
-              } catch (itemErr) {
-                console.error(`Ошибка вставки meal_item: meal_id=${newMealId}, profile_id=${profileIdStr}, product_id=${productIdStr}`, itemErr);
-                throw itemErr;
-              }
+              if (!validProductIds.has(productIdStr)) continue;
+              
+              await tursoDb.execute({
+                sql: "INSERT INTO meal_items (id, meal_id, profile_id, product_id, grams) VALUES (?, ?, ?, ?, ?)",
+                args: [newId(), newMealId, profileIdStr, productIdStr, item.grams]
+              });
             }
           }
         }
@@ -1945,18 +1914,28 @@ window.applyRecipeToMeal = (recipeId) => {
   if (!recipe) return;
   const meal = findMeal(pendingMealId);
   if (!meal) return;
+
+  // 🔥 ОЧИЩАЕМ старые продукты и данные в этом приёме пищи
+  meal.userItems = {}; 
+  meal.dish = recipe.name; 
+  meal.recipe = recipe.description || '';
+  if (recipe.imageUrl) meal.imageUrl = recipe.imageUrl;
+  meal.savedToShopping = false; // Сбрасываем флаг, чтобы можно было сохранить заново
+
+  // Заполняем новыми продуктами для всех профилей
   profiles.forEach(p => {
-    if (!meal.userItems[p.id]) meal.userItems[p.id] = [];
+    meal.userItems[p.id] = [];
     (recipe.items || []).forEach(it => {
       const prod = products.find(x => String(x.id) === String(it.productId));
-      if (prod) meal.userItems[p.id].push({ productId: it.productId, grams: it.grams });
+      if (prod) {
+        meal.userItems[p.id].push({ productId: it.productId, grams: it.grams });
+      }
     });
   });
-  if (!meal.dish) meal.dish = recipe.name;
-  if (recipe.description) meal.recipe = recipe.description;
-  if (recipe.imageUrl) meal.imageUrl = recipe.imageUrl;
+
   persist();
-  renderMenu(); renderShoppingList();
+  renderMenu(); 
+  renderShoppingList();
   closeSelectRecipeModal();
 };
 
@@ -2377,6 +2356,28 @@ function renderWeekView(monday) {
 function renderDayView(date) {
   const monday = mondayOf(date);
   const day = getDay(date);
+
+  // 🔥 ГАРАНТИРУЕМ, что в дне есть все 5 приёмов пищи
+  const defaultNames = ['Завтрак', 'Перекус', 'Обед', 'Полдник', 'Ужин'];
+  const defaultTimes = ['08:00', '11:00', '14:00', '17:00', '19:00'];
+  
+  defaultNames.forEach((name, idx) => {
+    if (!day.meals.some(m => m.name === name)) {
+      day.meals.push({
+        id: newId(),
+        name: name,
+        time: defaultTimes[idx],
+        dish: '',
+        recipe: '',
+        userItems: {},
+        imageUrl: ''
+      });
+    }
+  });
+  
+  // Сортируем по времени
+  day.meals.sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+
   let html = `<div class="breadcrumbs">
     <a href="#menu">Меню</a> › <a href="#menu/${monday}">Неделя ${formatWeek(monday)}</a> › ${weekdayName(date)}, ${formatDate(date)}
     </div>
@@ -2501,7 +2502,6 @@ function renderDayView(date) {
   html += `</div>`;
   return html;
 }
-
 /* ============ NAV ============ */
 function renderAll() {
   renderAboutSection();

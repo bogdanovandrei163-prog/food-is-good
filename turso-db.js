@@ -11,3 +11,4 @@ export const db = createClient({
   url: tursoUrl,
   authToken: tursoToken,
 });
+db.execute("PRAGMA foreign_keys = ON;").catch(err => console.error("PRAGMA error:", err));

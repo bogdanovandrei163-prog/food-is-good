@@ -740,7 +740,6 @@ async function deleteProductFromDB(id) {
   await tursoDb.execute({ sql: "DELETE FROM recipe_items WHERE product_id = ?", args: [id] });
 }
 
-// Дни и Меню
 async function saveDay(date, uid) {
   const day = days[date];
   if (!day) return;
@@ -795,36 +794,20 @@ async function saveDay(date, uid) {
       }
 
       for (const meal of dayObj.meals) {
-        // Удаляем старые meal_items и meal по id (на случай конфликта)
-        await tursoDb.execute({
-          sql: "DELETE FROM meal_items WHERE meal_id = ?",
-          args: [meal.id]
-        });
-        await tursoDb.execute({
-          sql: "DELETE FROM meals WHERE id = ?",
-          args: [meal.id]
-        });
+        // 🔥 ГЕНЕРИРУЕМ НОВЫЙ ID для каждого meal, чтобы избежать конфликтов между днями
+        const newMealId = newId();
+        meal.id = newMealId; // Обновляем id в памяти
 
-        // Вставляем meal
+        // Вставляем meal с новым id
         try {
           await tursoDb.execute({
             sql: `INSERT INTO meals (id, date, user_id, name, time, dish, recipe, image_url, saved_to_shopping) 
                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            args: [meal.id, d, uid, meal.name, meal.time, meal.dish, meal.recipe, meal.imageUrl, meal.savedToShopping ? 1 : 0]
+            args: [newMealId, d, uid, meal.name, meal.time, meal.dish, meal.recipe, meal.imageUrl, meal.savedToShopping ? 1 : 0]
           });
         } catch (mealErr) {
-          console.error(`Ошибка вставки meal ${meal.id} (${meal.name}) для дня ${d}:`, mealErr);
+          console.error(`Ошибка вставки meal ${newMealId} (${meal.name}) для дня ${d}:`, mealErr);
           throw mealErr;
-        }
-
-        // ✅ ПРОВЕРКА: убеждаемся, что meal действительно вставился
-        const checkMeal = await tursoDb.execute({
-          sql: "SELECT id FROM meals WHERE id = ?",
-          args: [meal.id]
-        });
-        if (checkMeal.rows.length === 0) {
-          console.error(`meal ${meal.id} не найден после вставки! Пропускаем его meal_items.`);
-          continue; // Пропускаем meal_items для этого meal
         }
 
         if (meal.userItems) {
@@ -843,10 +826,10 @@ async function saveDay(date, uid) {
               try {
                 await tursoDb.execute({
                   sql: "INSERT INTO meal_items (id, meal_id, profile_id, product_id, grams) VALUES (?, ?, ?, ?, ?)",
-                  args: [newId(), meal.id, profileIdStr, productIdStr, item.grams]
+                  args: [newId(), newMealId, profileIdStr, productIdStr, item.grams]
                 });
               } catch (itemErr) {
-                console.error(`Ошибка вставки meal_item: meal_id=${meal.id}, profile_id=${profileIdStr}, product_id=${productIdStr}`, itemErr);
+                console.error(`Ошибка вставки meal_item: meal_id=${newMealId}, profile_id=${profileIdStr}, product_id=${productIdStr}`, itemErr);
                 throw itemErr;
               }
             }

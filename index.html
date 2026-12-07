@@ -782,32 +782,52 @@ async function saveDay(date, uid) {
       if (!dayObj || !dayObj.meals) continue;
 
       // Гарантируем, что день существует
-      await tursoDb.execute({
-        sql: `INSERT INTO days (date, user_id, deducted) 
-              VALUES (?, ?, ?) 
-              ON CONFLICT(date, user_id) DO UPDATE SET deducted = excluded.deducted`,
-        args: [d, uid, dayObj.deducted ? 1 : 0]
-      });
+      try {
+        await tursoDb.execute({
+          sql: `INSERT INTO days (date, user_id, deducted) 
+                VALUES (?, ?, ?) 
+                ON CONFLICT(date, user_id) DO UPDATE SET deducted = excluded.deducted`,
+          args: [d, uid, dayObj.deducted ? 1 : 0]
+        });
+      } catch (dayErr) {
+        console.error(`Ошибка вставки дня ${d}:`, dayErr);
+        throw dayErr;
+      }
 
       for (const meal of dayObj.meals) {
-        // Вставляем meal (OR REPLACE на случай конфликта ID)
-        await tursoDb.execute({
-          sql: `INSERT OR REPLACE INTO meals (id, date, user_id, name, time, dish, recipe, image_url, saved_to_shopping) 
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          args: [meal.id, d, uid, meal.name, meal.time, meal.dish, meal.recipe, meal.imageUrl, meal.savedToShopping ? 1 : 0]
-        });
+        try {
+          await tursoDb.execute({
+            sql: `INSERT OR REPLACE INTO meals (id, date, user_id, name, time, dish, recipe, image_url, saved_to_shopping) 
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            args: [meal.id, d, uid, meal.name, meal.time, meal.dish, meal.recipe, meal.imageUrl, meal.savedToShopping ? 1 : 0]
+          });
+        } catch (mealErr) {
+          console.error(`Ошибка вставки meal ${meal.id} (${meal.name}) для дня ${d}:`, mealErr);
+          throw mealErr;
+        }
 
         if (meal.userItems) {
           for (const [profileId, items] of Object.entries(meal.userItems)) {
             const profileIdStr = String(profileId);
-            if (!validProfileIds.has(profileIdStr)) continue;
+            if (!validProfileIds.has(profileIdStr)) {
+              console.warn(`Пропущен профиль ${profileIdStr}: не найден`);
+              continue;
+            }
             for (const item of items) {
               const productIdStr = String(item.productId);
-              if (!productIdStr || productIdStr === 'undefined' || !validProductIds.has(productIdStr)) continue;
-              await tursoDb.execute({
-                sql: "INSERT INTO meal_items (id, meal_id, profile_id, product_id, grams) VALUES (?, ?, ?, ?, ?)",
-                args: [newId(), meal.id, profileIdStr, productIdStr, item.grams]
-              });
+              if (!productIdStr || productIdStr === 'undefined' || !validProductIds.has(productIdStr)) {
+                console.warn(`Пропущен продукт ${productIdStr}: не найден`);
+                continue;
+              }
+              try {
+                await tursoDb.execute({
+                  sql: "INSERT INTO meal_items (id, meal_id, profile_id, product_id, grams) VALUES (?, ?, ?, ?, ?)",
+                  args: [newId(), meal.id, profileIdStr, productIdStr, item.grams]
+                });
+              } catch (itemErr) {
+                console.error(`Ошибка вставки meal_item: meal_id=${meal.id}, profile_id=${profileIdStr}, product_id=${productIdStr}`, itemErr);
+                throw itemErr;
+              }
             }
           }
         }
@@ -818,7 +838,6 @@ async function saveDay(date, uid) {
     throw e;
   }
 }
-
 // Универсальная функция сохранения (вызывается после изменений в UI)
 async function persist() {
   if (!auth.currentUser || viewingUserId) return;

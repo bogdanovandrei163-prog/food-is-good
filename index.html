@@ -672,23 +672,46 @@ async function loadGlobalRecipes() {
 // Профили
 async function saveProfiles(uid) {
   try {
-    // 1. Удаляем старые профили (явно, без надежды на каскад)
-    await tursoDb.execute({ 
-      sql: "DELETE FROM profiles WHERE user_id = ?", 
-      args: [uid] 
+    // 1. Получаем список существующих профилей в базе
+    const existingRes = await tursoDb.execute({
+      sql: "SELECT id FROM profiles WHERE user_id = ?",
+      args: [uid]
     });
+    const existingIds = existingRes.rows.map(r => r.id);
 
-    // 2. Вставляем заново
+    // 2. Для каждого профиля: если он есть — обновляем, если нет — вставляем
     for (const p of profiles) {
+      if (existingIds.includes(p.id)) {
+        // Обновляем существующий
+        await tursoDb.execute({
+          sql: `UPDATE profiles 
+                SET name = ?, sex = ?, age = ?, height = ?, weight = ?, activity = ?, goal = ?
+                WHERE id = ? AND user_id = ?`,
+          args: [p.name, p.sex, p.age, p.height, p.weight, p.activity, p.goal, p.id, uid]
+        });
+      } else {
+        // Вставляем новый
+        await tursoDb.execute({
+          sql: `INSERT INTO profiles (id, user_id, name, sex, age, height, weight, activity, goal) 
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          args: [p.id, uid, p.name, p.sex, p.age, p.height, p.weight, p.activity, p.goal]
+        });
+      }
+    }
+
+    // 3. Удаляем профили, которых больше нет в массиве profiles (если нужно)
+    const currentIds = profiles.map(p => p.id);
+    const idsToDelete = existingIds.filter(id => !currentIds.includes(id));
+    for (const id of idsToDelete) {
       await tursoDb.execute({
-        sql: `INSERT INTO profiles (id, user_id, name, sex, age, height, weight, activity, goal) 
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        args: [p.id, uid, p.name, p.sex, p.age, p.height, p.weight, p.activity, p.goal]
+        sql: "DELETE FROM profiles WHERE id = ? AND user_id = ?",
+        args: [id, uid]
       });
     }
+
   } catch (e) {
     console.error("Ошибка в saveProfiles:", e);
-    throw e; // Пробрасываем, чтобы persist её обработал
+    throw e;
   }
 }
 

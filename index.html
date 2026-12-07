@@ -1472,13 +1472,19 @@ window.addToShoppingList = () => {
   if (!qty || qty <= 0) { alert('Введите корректное количество'); return; }
   const product = products.find(p => String(p.id) === String(productId));
   if (!product) return;
+  
   let qtyNative = qty;
-  if (isPackaged(product)) {
-    // Ручная добавка — в упаковках → в штуки (прибавляется к автоматическому плану)
-    qtyNative = qty * product.piecesPerPack;
-  } else if (product.unitType === 'weight' && product.subUnit === 'kg') {
+  // Если продукт штучный и мы ввели штуки — оставляем как есть.
+  // Если весовой в кг — переводим в граммы.
+  if (product.unitType === 'weight' && product.subUnit === 'kg') {
     qtyNative = qty * 1000;
   }
+  // Для упакованных товаров (isPackaged) qty хранится в штуках.
+  // Если пользователь ввел упаковки, нужно умножить на piecesPerPack.
+  else if (isPackaged(product)) {
+     qtyNative = qty * product.piecesPerPack;
+  }
+
   product.qty = (parseFloat(product.qty) || 0) + qtyNative;
   persist();
   renderShoppingList(); renderProducts();
@@ -1490,7 +1496,6 @@ window.checkoutProduct = async (id) => {
   const p = products.find(x => String(x.id) === String(id));
   if (!p) return;
   
-  // Количество, которое мы купили
   const boughtQty = parseFloat(p.qty) || 0;
   if (boughtQty <= 0) return;
 
@@ -2054,12 +2059,13 @@ window.saveMeal = async (mealId) => {
     if (!product) continue;
 
     const grams = productGrams[pid];
-    // Переводим граммы в нативные единицы продукта (штуки или кг/г)
+    
+    // ПЕРЕВОДИМ В ТЕ ЕДИНИЦЫ, В КОТОРЫХ СОЗДАВАЛСЯ ПРОДУКТ
     let qtyToAdd;
     if (product.unitType === 'pc' && product.gramPerPiece > 0) {
       qtyToAdd = grams / product.gramPerPiece; // в штуках
     } else if (product.unitType === 'weight' && product.subUnit === 'kg') {
-      qtyToAdd = grams; // в граммах (qty хранится в граммах для весовых)
+      qtyToAdd = grams; // в граммах (для весовых qty хранится в граммах)
     } else {
       qtyToAdd = grams; // в граммах
     }
@@ -2067,16 +2073,13 @@ window.saveMeal = async (mealId) => {
     // Добавляем в список покупок (поле qty)
     product.qty = (parseFloat(product.qty) || 0) + qtyToAdd;
     
-    // Формируем сообщение для пользователя
     const unitLabel = product.unitType === 'pc' ? 'шт' : (product.subUnit === 'kg' ? 'г' : 'г');
     summary += `• ${product.name}: +${qtyToAdd.toFixed(2)} ${unitLabel}\n`;
   }
 
   meal.savedToShopping = true;
   
-  // Сохраняем изменения в базу (продукты и меню)
   await persist(); 
-  
   renderShoppingList(); 
   renderProducts(); 
   renderMenu();

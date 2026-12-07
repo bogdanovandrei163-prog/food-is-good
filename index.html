@@ -671,12 +671,24 @@ async function loadGlobalRecipes() {
 /* ============ СОХРАНЕНИЕ В TURSO ============ */
 // Профили
 async function saveProfiles(uid) {
-  await tursoDb.execute({ sql: "DELETE FROM profiles WHERE user_id = ?", args: [uid] });
-  for (const p of profiles) {
-    await tursoDb.execute({
-      sql: "INSERT INTO profiles (id, user_id, name, sex, age, height, weight, activity, goal) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      args: [p.id, uid, p.name, p.sex, p.age, p.height, p.weight, p.activity, p.goal]
+  try {
+    // 1. Удаляем старые профили (явно, без надежды на каскад)
+    await tursoDb.execute({ 
+      sql: "DELETE FROM profiles WHERE user_id = ?", 
+      args: [uid] 
     });
+
+    // 2. Вставляем заново
+    for (const p of profiles) {
+      await tursoDb.execute({
+        sql: `INSERT INTO profiles (id, user_id, name, sex, age, height, weight, activity, goal) 
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        args: [p.id, uid, p.name, p.sex, p.age, p.height, p.weight, p.activity, p.goal]
+      });
+    }
+  } catch (e) {
+    console.error("Ошибка в saveProfiles:", e);
+    throw e; // Пробрасываем, чтобы persist её обработал
   }
 }
 

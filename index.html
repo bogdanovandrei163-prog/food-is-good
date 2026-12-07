@@ -754,7 +754,7 @@ async function saveDay(date, uid) {
       args: [date, uid, day.deducted ? 1 : 0]
     });
 
-    // 2. Удаляем старые meal_items (вручную)
+    // 2. Удаляем старые meal_items
     const delItems = await tursoDb.execute({
       sql: `DELETE FROM meal_items WHERE meal_id IN (
               SELECT id FROM meals WHERE date = ? AND user_id = ?
@@ -770,7 +770,15 @@ async function saveDay(date, uid) {
     });
     console.log(`Удалено meals: ${delMeals.rowsAffected}`);
 
-    // 4. Вставляем новые приёмы пищи
+    // 4. Получаем актуальные ID профилей и продуктов из базы
+    const [profRes, prodRes] = await Promise.all([
+      tursoDb.execute({ sql: "SELECT id FROM profiles WHERE user_id = ?", args: [uid] }),
+      tursoDb.execute({ sql: "SELECT id FROM products WHERE user_id = ?", args: [uid] })
+    ]);
+    const validProfileIds = new Set(profRes.rows.map(r => r.id));
+    const validProductIds = new Set(prodRes.rows.map(r => r.id));
+
+    // 5. Вставляем новые приёмы пищи
     for (const meal of day.meals) {
       await tursoDb.execute({
         sql: `INSERT INTO meals (id, date, user_id, name, time, dish, recipe, image_url, saved_to_shopping) 
@@ -780,7 +788,17 @@ async function saveDay(date, uid) {
       
       if (meal.userItems) {
         for (const [profileId, items] of Object.entries(meal.userItems)) {
+          // Пропускаем, если профиль не существует
+          if (!validProfileIds.has(profileId)) {
+            console.warn(`Пропущен профиль ${profileId}: не найден в базе`);
+            continue;
+          }
           for (const item of items) {
+            // Пропускаем, если продукт не существует
+            if (!validProductIds.has(item.productId)) {
+              console.warn(`Пропущен продукт ${item.productId}: не найден в базе`);
+              continue;
+            }
             await tursoDb.execute({
               sql: "INSERT INTO meal_items (id, meal_id, profile_id, product_id, grams) VALUES (?, ?, ?, ?, ?)",
               args: [newId(), meal.id, profileId, item.productId, item.grams]
@@ -794,7 +812,6 @@ async function saveDay(date, uid) {
     throw e;
   }
 }
-
 // Рецепты
 async function saveRecipeToDB(recipe) {
   await tursoDb.execute({

@@ -159,6 +159,9 @@ th{background:#f8fafc;font-weight:600;font-size:.85rem}
 </style>
 </head>
 <body>
+  <div id="loadingScreen" style="display:flex; justify-content:center; align-items:center; height:100vh; font-family:sans-serif; font-size:1.2rem; color:#3498db;">
+  <div>⏳ Загрузка...</div>
+</div>
 
 <!-- ============ AUTH SCREEN ============ -->
 <div id="authScreen" class="auth-screen">
@@ -2462,11 +2465,14 @@ window.addEventListener('hashchange', showSection);
 
 /* ============ INIT ============ */
 onAuthStateChanged(auth, async (user) => {
+  // Прячем экран загрузки, когда Firebase проверил сессию
+  document.getElementById('loadingScreen').style.display = 'none';
+
   if (user) {
     currentUser = { id: user.uid, email: user.email };
     
-    // 1. Загружаем публичный профиль из Firebase
     try {
+      // Загружаем публичный профиль
       const pubRef = doc(db, 'publicUsers', user.uid);
       const pubSnap = await getDoc(pubRef);
       if (pubSnap.exists()) {
@@ -2476,29 +2482,35 @@ onAuthStateChanged(auth, async (user) => {
         await setDoc(pubRef, authProfile);
       }
     } catch (e) {
-      console.error("Ошибка загрузки публичного профиля:", e);
+      console.error("Ошибка загрузки профиля:", e);
       authProfile = { name: '', email: user.email, birthDate: '' };
     }
 
-    // 2. Загружаем данные (Продукты, Меню и т.д.) из Turso
     try {
+      // Загружаем данные из Turso
       await loadUserData(user.uid);
       await loadGlobalRecipes();
       
-      // 3. Отрисовываем интерфейс
+      // Отрисовываем интерфейс
       updateHeaderUserName();
       renderAll();
       showSection();
       
+      // Показываем приложение, прячем авторизацию
       document.getElementById('app').classList.remove('hidden');
       document.getElementById('authScreen').classList.add('hidden');
+      
     } catch (error) {
-      console.error("Критическая ошибка при инициализации приложения:", error);
-      alert("Не удалось загрузить ваши данные. Проверьте консоль (F12).");
+      console.error("Критическая ошибка при инициализации:", error);
+      // Если данные не загрузились, но пользователь авторизован,
+      // всё равно показываем приложение (хотя бы пустое), чтобы не выкидывать на вход
+      document.getElementById('app').classList.remove('hidden');
+      document.getElementById('authScreen').classList.add('hidden');
+      alert("Не удалось загрузить данные. Попробуйте обновить страницу.");
     }
     
   } else {
-    // Если пользователь не авторизован
+    // Пользователь НЕ авторизован
     currentUser = null;
     authProfile = { name: '', email: '', birthDate: '' };
     document.getElementById('app').classList.add('hidden');

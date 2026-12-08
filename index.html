@@ -2139,32 +2139,32 @@ window.removeItem = (mealId, profileId, idx) => {
   }
 };
 
-window.editMenuItem = (mealId, profileId, idx) => {
+window.updateItemQty = (mealId, profileId, idx, newQty) => {
   const meal = findMeal(mealId);
+  if (!meal || !meal.userItems[profileId] || !meal.userItems[profileId][idx]) return;
+  
   const item = meal.userItems[profileId][idx];
-  if (!item) return;
   const p = products.find(x => String(x.id) === String(item.productId));
   if (!p) return;
-  let oldQty, unitLabel;
-  if (p.unitType === 'pc' && p.gramPerPiece) {
-    oldQty = item.grams / p.gramPerPiece;
-    unitLabel = 'штуках';
+  
+  const qty = parseFloat(newQty);
+  if (isNaN(qty) || qty < 0) return;
+  
+  // Переводим штуки обратно в граммы для хранения
+  if (p.unitType === 'pc' && p.gramPerPiece > 0) {
+    item.grams = qty * p.gramPerPiece;
   } else {
-    oldQty = item.grams;
-    unitLabel = 'граммах';
+    item.grams = qty;
   }
-  const newVal = prompt(`Введите количество в ${unitLabel}${isPackaged(p) ? ` (можно дробное, 1 упак. = ${p.piecesPerPack} шт)`:''}:`, oldQty.toFixed(2));
-  if (newVal !== null) {
-    const qty = parseFloat(newVal);
-    if (!isNaN(qty) && qty > 0) {
-      if (p.unitType === 'pc' && p.gramPerPiece) item.grams = qty * p.gramPerPiece;
-      else item.grams = qty;
-      meal.savedToShopping = false;
-      persist();
-      renderMenu();
-      renderShoppingList();
-    }
-  }
+  
+  meal.savedToShopping = false; // Сбрасываем флаг, так как кол-во изменилось
+  
+  // Мгновенно обновляем интерфейс (итоги пересчитаются сами)
+  renderMenu();
+  renderShoppingList();
+  
+  // Сохраняем в базу в фоне
+  persist().catch(err => console.error(err));
 };
 
 window.updateMeal = (mealId, field, value, rerender) => {
@@ -2595,11 +2595,21 @@ function renderDayView(date) {
         pItems.forEach((item, idx) => {
           const p = products.find(x => String(x.id) === String(item.productId));
           if (!p) return;
+          
+          const isPc = (p.unitType === 'pc' && p.gramPerPiece > 0);
+          const val = isPc ? (item.grams / p.gramPerPiece) : item.grams;
+          const step = isPc ? "0.1" : "10";
+          const unit = isPc ? "шт" : (p.subUnit === 'ml' ? 'мл' : 'г');
+          
           html += `<tr>
             <td style="padding:6px 4px;">${esc(p.name)}</td>
-            <td style="padding:6px 4px;">${formatMealItemQty(p, item.grams)}</td>
+            <td style="padding:6px 4px;">
+              <div style="display:flex; align-items:center; gap:5px;">
+                <input type="number" value="${val.toFixed(2)}" step="${step}" min="0" style="width:75px; padding:2px; border:1px solid var(--border); border-radius:4px; font-size:0.85rem;" onchange="updateItemQty('${id}','${profile.id}',${idx}, this.value)">
+                <span style="font-size:0.8rem; color:#666;">${unit}</span>
+              </div>
+            </td>
             <td style="padding:6px 4px; text-align:right; white-space:nowrap;">
-              <button class="small-btn" style="padding:2px 6px; font-size:0.7rem;" onclick="editMenuItem('${id}','${profile.id}',${idx})" title="Редактировать">✏️</button>
               <button class="delete-btn" style="padding:2px 6px; font-size:0.7rem; margin-left:4px;" onclick="removeItem('${id}','${profile.id}',${idx})" title="Удалить">✕</button>
             </td>
           </tr>`;

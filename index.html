@@ -2194,6 +2194,26 @@ window.updateMealInputHint = (mealId, profileId) => {
 };
 
 /* ============ СОХРАНЕНИЕ ПРИЁМА ПИЩИ ============ */
+window.clearMeal = async (mealId) => {
+  if (!confirm('Очистить этот приём пищи? Все продукты, название и рецепт будут удалены.')) return;
+  
+  const meal = findMeal(mealId);
+  if (!meal) return;
+
+  // Очищаем все данные, но оставляем ID, название (Завтрак/Обед) и время
+  meal.dish = '';
+  meal.recipe = '';
+  meal.imageUrl = '';
+  meal.userItems = {};
+  meal.savedToShopping = false;
+  meal.consumed = false; // Сбрасываем флаг списания
+
+  // Обновляем интерфейс и сохраняем в фоне
+  renderMenu();
+  renderShoppingList();
+  
+  persist().catch(err => console.error("Ошибка сохранения после очистки:", err));
+};
 window.saveMeal = async (mealId) => {
   const meal = findMeal(mealId);
   if (!meal) return;
@@ -2494,6 +2514,7 @@ function renderDayView(date) {
           <input type="time" value="${esc(meal.time)}" onchange="updateMeal('${id}','time',this.value,true)">
         </span>
         <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <button class="small-btn" onclick="clearMeal('${id}')" style="background:#fee2e2; border-color:#fca5a5; color:#b91c1c;" title="Очистить приём пищи">🗑️ Очистить</button>
           <button class="small-btn" onclick="openAddRecipeToMeal('${id}')" style="background:#eaf2f8; border-color:#c8d6e5;">📖 Добавить с рецепта</button>
           <button class="small-btn" onclick="saveMeal('${id}')" style="background:#e8f5e9; border-color:#a5d6a7; color:#2e7d32;" title="Сохранить">💾 Сохранить</button>
           ${meal.savedToShopping ? '<span style="font-size:0.75rem; color:#2e7d32; font-weight:700;">✓ Сохранено</span>' : ''}

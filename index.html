@@ -1484,7 +1484,7 @@ window.consumeMealFromStock = async (date, mealId) => {
   if (!meal) return;
 
   if (meal.consumed) {
-    if (!confirm('Этот приём пищи уже списан с остатков. Списать ещё раз?')) return;
+    if (!confirm('Этот приём пищи уже списан. Вы уверены, что хотите списать еще раз?')) return;
   }
 
   const productGrams = {};
@@ -1494,29 +1494,44 @@ window.consumeMealFromStock = async (date, mealId) => {
     });
   });
 
-  let summary = 'Списано с остатков:\n';
-
+  // 1. ПРОВЕРКА: Хватает ли продуктов на остатках?
+  let shortage = [];
   for (const [pid, grams] of Object.entries(productGrams)) {
     const product = products.find(x => String(x.id) === String(pid));
     if (!product) continue;
-
+    
     let primaryNeeded = grams;
-    if (product.unitType === 'pc' && product.gramPerPiece > 0) {
-      primaryNeeded = grams / product.gramPerPiece;
+    if (product.unitType === 'pc' && product.subUnit === 'pack') {
+      primaryNeeded = grams / (product.gramPerPiece || 1);
     }
-
     const stock = parseFloat(product.stock) || 0;
-    if (stock >= primaryNeeded) {
-      product.stock = stock - primaryNeeded;
-      summary += `• ${product.name}: -${primaryNeeded.toFixed(2)} ${product.unitType === 'pc' ? 'шт' : 'г'}\n`;
-    } else {
-      const deficit = primaryNeeded - stock;
-      product.stock = 0;
-      summary += `• ${product.name}: не хватило ${deficit.toFixed(2)} ${product.unitType === 'pc' ? 'шт' : 'г'}. Остаток 0.\n`;
+    if (stock < primaryNeeded) {
+      shortage.push(`${product.name} (нужно ${formatMealItemQty(product, grams)}, есть ${formatStock(product)})`);
     }
   }
 
+  if (shortage.length > 0) {
+    alert("❌ Недостаточно продуктов на остатках:\n" + shortage.join('\n') + "\n\nПожалуйста, пополните остатки в разделе «Список покупок».");
+    return; // Прерываем списание
+  }
+
+  // 2. СПИСАНИЕ
+  let summary = 'Списано с остатков:\n';
+  for (const [pid, grams] of Object.entries(productGrams)) {
+    const product = products.find(x => String(x.id) === String(pid));
+    if (!product) continue;
+    
+    let primaryNeeded = grams;
+    if (product.unitType === 'pc' && product.subUnit === 'pack') {
+      primaryNeeded = grams / (product.gramPerPiece || 1);
+    }
+    
+    product.stock = (parseFloat(product.stock) || 0) - primaryNeeded;
+    summary += `• ${product.name}: -${formatMealItemQty(product, grams)}\n`;
+  }
+
   meal.consumed = true;
+  
   rebuildShoppingList(); 
   await persist();
   
@@ -1726,17 +1741,17 @@ window.checkoutProduct = async (id) => {
   let boughtQty = parseFloat(p.qty) || 0;
   if (boughtQty <= 0) return;
 
-  // В p.qty уже лежит правильное количество в штуках или граммах
-  // (например, 10 шт для упаковки яиц)
+  // Добавляем на остаток купленное количество (в граммах или штуках)
   p.stock = (parseFloat(p.stock) || 0) + boughtQty;
+  
+  // Обнуляем список покупок
   p.qty = 0;
   p.manualQty = 0;
   
+  // Пересчитываем список (чтобы убрать этот продукт из покупок)
   rebuildShoppingList();
-  await persist();
   
-  // Сразу списываем то, что запланировано на сегодня
-  autoDeductPastDays();
+  await persist();
   
   renderShoppingList(); 
   renderProducts(); 
@@ -2209,13 +2224,15 @@ window.updateItemQty = (mealId, profileId, idx, newQty) => {
   const qty = parseFloat(newQty);
   if (isNaN(qty) || qty < 0) return;
   
-  if (p.unitType === 'pc' && p.gramPerPiece > 0) {
-    item.grams = qty * p.gramPerPiece;
+  // 🔥 Если продукт используется в штуках, переводим в граммы
+  const isUsedInPieces = (p.unitType === 'pc' && p.subUnit === 'pack');
+  if (isUsedInPieces) {
+    item.grams = qty * (p.gramPerPiece || 1);
   } else {
     item.grams = qty;
   }
   
-  meal.savedToShopping = false; // Сбрасываем флаг, чтобы меню пересохранилось
+  meal.savedToShopping = false;
   
   rebuildShoppingList();
   renderMenu();
@@ -2307,65 +2324,9 @@ window.saveMeal = async (mealId, silent = false) => {
   if (!silent) alert('Список покупок обновлен.');
 };
 
-/* ============ АВТОСПИСАНИЕ ============ */
-function autoDeductPastDays() {
-  if (viewingUserId) return;
-  const today = toISO(new Date());
-  let deducted = false;
-
-  for (const date of Object.keys(days)) {
-    if (date > today) continue; 
-    const day = days[date];
-    if (!day || !day.meals) continue;
-    
-    let dayDeducted = false;
-    day.meals.forEach(meal => {
-      if (meal.consumed) return; 
-      const hasItems = meal.userItems && Object.values(meal.userItems).some(arr => arr.length > 0);
-      if (!hasItems) return;
-
-      const productGrams = {};
-      Object.values(meal.userItems).forEach(items => {
-        items.forEach(it => { productGrams[it.productId] = (productGrams[it.productId] || 0) + it.grams; });
-      });
-
-      for (const [pid, grams] of Object.entries(productGrams)) {
-        const product = products.find(x => String(x.id) === String(pid));
-        if (!product) continue;
-        
-        let primaryNeeded = grams;
-        if (product.unitType === 'pc' && product.gramPerPiece > 0) {
-          primaryNeeded = grams / product.gramPerPiece;
-        }
-
-        const stock = parseFloat(product.stock) || 0;
-        if (stock >= primaryNeeded) {
-          product.stock = stock - primaryNeeded;
-        } else {
-          const deficit = primaryNeeded - stock;
-          product.stock = 0;
-        }
-      }
-      meal.consumed = true;
-      dayDeducted = true;
-    });
-    
-    if (dayDeducted) deducted = true;
-  }
-  
-  if (deducted) { 
-    rebuildShoppingList();
-    persist(); 
-    renderStock(); 
-    renderProducts(); 
-    renderShoppingList(); 
-  }
-}
-
 /* ============ DAILY MENU ============ */
 window.changeDailyDate = (offset) => {
   dailyViewDate = addDays(dailyViewDate, offset);
-  autoDeductPastDays();
   renderDailyMenu();
 };
 
@@ -2432,7 +2393,8 @@ function renderDailyMenu() {
   });
   c.innerHTML = html;
   if (controls) {
-    controls.innerHTML = (day.deducted || day.closed) ? '<span class="day-closed-badge">📉 Учтено в остатках</span>' : '';
+    // Показываем бейдж, только если день закрыт или все блюда съедены (но так как автосписания нет, day.deducted теперь можно не проверять)
+    controls.innerHTML = (day.closed) ? '<span class="day-closed-badge">📉 Учтено в остатках</span>' : '';
   }
 }
 
@@ -2591,15 +2553,23 @@ function renderDayView(date) {
         html += `<table style="margin-top:0;"><thead><tr>
           <th>Продукт</th><th>Кол-во</th><th style="width:70px;"></th>
         </tr></thead><tbody>`;
+        
+        // 🔥 ИСПРАВЛЕННАЯ ЛОГИКА ОТОБРАЖЕНИЯ ЕДИНИЦ
         pItems.forEach((item, idx) => {
           const p = products.find(x => String(x.id) === String(item.productId));
           if (!p) return;
           
-          const isPc = (p.unitType === 'pc' && p.gramPerPiece > 0);
-          const val = isPc ? (item.grams / p.gramPerPiece) : item.grams;
-          const step = isPc ? "0.1" : "10";
-          const unit = isPc ? "шт" : (p.subUnit === 'ml' ? 'мл' : 'г');
+          // Определяем, используется ли продукт в штуках (только если это упаковка)
+          const isUsedInPieces = (p.unitType === 'pc' && p.subUnit === 'pack');
           
+          // Если в штуках - делим граммы на вес 1 шт. Иначе показываем как есть (граммы/мл)
+          const val = isUsedInPieces ? (item.grams / (p.gramPerPiece || 1)) : item.grams;
+          const step = isUsedInPieces ? "1" : "10";
+          
+          let unit = 'г';
+          if (p.subUnit === 'ml') unit = 'мл';
+          else if (isUsedInPieces) unit = 'шт';
+
           html += `<tr>
             <td style="padding:6px 4px;">${esc(p.name)}</td>
             <td style="padding:6px 4px;">
@@ -2634,7 +2604,7 @@ function renderDayView(date) {
   });
 
   html += `<div class="day-controls">
-    ${(day.deducted || day.closed) ? '<span class="day-closed-badge">📉 Учтено в остатках</span>' : ''}
+    ${(day.closed) ? '<span class="day-closed-badge">📉 Учтено в остатках</span>' : ''}
   </div>`;
 
   html += `<h3 style="margin-top:20px;">Итоги за день по пользователям</h3>`;
@@ -2675,8 +2645,7 @@ function showSection() {
   menuWeek = current==='menu' && isDate(week) ? mondayOf(menuDay||week) : null;
   editingRecipes.clear();
   
-  // ВАЖНО: Автосписание теперь срабатывает ТОЛЬКО для раздела "Меню на сегодня" (#new)
-  if (current === 'new') autoDeductPastDays();
+  // 🔥 АВТОСПИСАНИЕ УДАЛЕНО (списание теперь только по кнопке)
   
   if (current === 'menu') renderMenu();
   else if (current === 'shopping') renderShoppingList();

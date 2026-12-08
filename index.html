@@ -846,20 +846,75 @@ async function persist() {
   const uid = auth.currentUser.uid;
   
   try {
-    // Сохраняем профили и продукты (это быстро)
-    await saveProfiles(uid);
-    
-    // Продукты тоже можно пакетно, но оставим так для совместимости
-    for (const p of products) {
-      await saveProduct(p, uid);
+    const statements = [];
+
+    // 1. Подготавливаем запросы для профилей
+    for (const p of profiles) {
+      statements.push({
+        sql: `INSERT INTO profiles (id, user_id, name, sex, age, height, weight, activity, goal) 
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET name=excluded.name, sex=excluded.sex, age=excluded.age, height=excluded.height, weight=excluded.weight, activity=excluded.activity, goal=excluded.goal`,
+        args: [p.id, uid, p.name, p.sex, p.age, p.height, p.weight, p.activity, p.goal]
+      });
     }
 
-    // 🔥 Сохраняем все дни ПАРАЛЛЕЛЬНО, а не по очереди
-    const dayPromises = Object.keys(days)
-      .filter(date => days[date].meals && days[date].meals.length > 0)
-      .map(date => saveDay(date, uid));
-      
-    await Promise.all(dayPromises);
+    // 2. Подготавливаем запросы для продуктов
+    for (const p of products) {
+      statements.push({
+        sql: `INSERT INTO products (id, user_id, name, store, protein, fiber, kcal, unit_type, sub_unit, price, gram_per_piece, pieces_per_pack, image_url, qty, stock, manual_qty)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET 
+              name=excluded.name, store=excluded.store, protein=excluded.protein, fiber=excluded.fiber, kcal=excluded.kcal, 
+              unit_type=excluded.unit_type, sub_unit=excluded.sub_unit, price=excluded.price, gram_per_piece=excluded.gram_per_piece, 
+              pieces_per_pack=excluded.pieces_per_pack, image_url=excluded.image_url, qty=excluded.qty, stock=excluded.stock, manual_qty=excluded.manual_qty`,
+        args: [p.id, uid, p.name, p.store, p.protein, p.fiber, p.kcal, p.unitType, p.subUnit, p.price, p.gramPerPiece, p.piecesPerPack, p.imageUrl, p.qty, p.stock, p.manualQty || 0]
+      });
+    }
+
+    // 3. Подготавливаем запросы для дней и приёмов пищи
+    for (const date of Object.keys(days)) {
+      const day = days[date];
+      if (!day.meals || day.meals.length === 0) continue;
+
+      statements.push({
+        sql: `INSERT INTO days (date, user_id, deducted) VALUES (?, ?, ?) ON CONFLICT(date, user_id) DO UPDATE SET deducted = excluded.deducted`,
+        args: [date, uid, day.deducted ? 1 : 0]
+      });
+
+      statements.push({
+        sql: `DELETE FROM meal_items WHERE meal_id IN (SELECT id FROM meals WHERE date = ? AND user_id = ?)`,
+        args: [date, uid]
+      });
+      statements.push({
+        sql: `DELETE FROM meals WHERE date = ? AND user_id = ?`,
+        args: [date, uid]
+      });
+
+      for (const meal of day.meals) {
+        if (!meal.id) meal.id = newId();
+        statements.push({
+          sql: `INSERT INTO meals (id, date, user_id, name, time, dish, recipe, image_url, saved_to_shopping) 
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          args: [meal.id, date, uid, meal.name, meal.time, meal.dish, meal.recipe, meal.imageUrl, meal.savedToShopping ? 1 : 0]
+        });
+
+        if (meal.userItems) {
+          for (const [profileId, items] of Object.entries(meal.userItems)) {
+            for (const item of items) {
+              statements.push({
+                sql: `INSERT INTO meal_items (id, meal_id, profile_id, product_id, grams) VALUES (?, ?, ?, ?, ?)`,
+                args: [newId(), meal.id, String(profileId), String(item.productId), item.grams]
+              });
+            }
+          }
+        }
+      }
+    }
+
+    // 🔥 ОТПРАВЛЯЕМ ВСЁ ОДНИМ ЗАПРОСОМ ЗА 1 СЕТЕВОЙ ВЫЗОВ
+    if (statements.length > 0) {
+      await tursoDb.batch(statements);
+    }
 
   } catch (e) {
     console.error("Ошибка сохранения в Turso:", e);
@@ -1740,23 +1795,21 @@ window.addToShoppingList = () => {
 window.checkoutProduct = async (id) => {
   const p = products.find(x => String(x.id) === String(id));
   if (!p) return;
-
+  
   let boughtQty = parseFloat(p.qty) || 0;
   if (boughtQty <= 0) return;
 
-  // p.qty уже в правильных первичных единицах (шт или г)
   p.stock = (parseFloat(p.stock) || 0) + boughtQty;
-  
-  // Обнуляем список покупок и ручную добавку
   p.qty = 0;
   p.manualQty = 0;
-
+  
   rebuildShoppingList();
-  await persist();
-
-  renderShoppingList();
-  renderProducts();
+  renderShoppingList(); 
+  renderProducts(); 
   renderStock();
+  
+  // 🔥 Сохраняем в фоне
+  persist().catch(err => console.error(err));
 };
 
 window.removeFromShoppingList = (id) => {
@@ -2104,14 +2157,12 @@ window.applyRecipeToMeal = (recipeId) => {
   const meal = findMeal(pendingMealId);
   if (!meal) return;
 
-  // 1. Очищаем старые данные
   meal.userItems = {}; 
   meal.dish = recipe.name; 
   meal.recipe = recipe.description || '';
   if (recipe.imageUrl) meal.imageUrl = recipe.imageUrl;
-  meal.savedToShopping = false; // Сбрасываем, чтобы при сохранении пересчиталось
+  meal.savedToShopping = false;
 
-  // 2. Заполняем новыми продуктами
   profiles.forEach(p => {
     meal.userItems[p.id] = [];
     (recipe.items || []).forEach(it => {
@@ -2122,11 +2173,12 @@ window.applyRecipeToMeal = (recipeId) => {
     });
   });
 
-  // 3. Пересчитываем и сохраняем
   rebuildShoppingList();
   renderMenu(); 
   renderShoppingList();
   closeSelectRecipeModal();
+
+  // 🔥 Сохраняем в фоне
   persist().catch(err => console.error(err));
 };
 
@@ -2225,7 +2277,6 @@ window.updateItemQty = (mealId, profileId, idx, newQty) => {
   const qty = parseFloat(newQty);
   if (isNaN(qty) || qty < 0) return;
   
-  // 🔥 Если продукт используется в штуках, переводим в граммы
   const isUsedInPieces = (p.unitType === 'pc' && p.subUnit === 'pack');
   if (isUsedInPieces) {
     item.grams = qty * (p.gramPerPiece || 1);
@@ -2238,6 +2289,8 @@ window.updateItemQty = (mealId, profileId, idx, newQty) => {
   rebuildShoppingList();
   renderMenu();
   renderShoppingList();
+  
+  // 🔥 СОХРАНЯЕМ В ФОНЕ (Без await)
   persist().catch(err => console.error(err));
 };
 
@@ -2313,14 +2366,14 @@ window.saveMeal = async (mealId, silent = false) => {
   if (viewingUserId) { alert('Режим просмотра.'); return; }
 
   meal.savedToShopping = true;
-  
-  // Вся магия в пересчете с нуля
   rebuildShoppingList();
   
-  await persist();
   renderShoppingList();
   renderProducts();
   renderMenu();
+
+  // 🔥 Сохраняем в фоне
+  persist().catch(err => console.error(err));
 
   if (!silent) alert('Список покупок обновлен.');
 };

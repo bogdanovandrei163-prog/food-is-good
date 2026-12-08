@@ -1621,22 +1621,24 @@ window.checkoutProduct = async (id) => {
   const p = products.find(x => String(x.id) === String(id));
   if (!p) return;
   
-  const boughtQty = parseFloat(p.qty) || 0;
+  let boughtQty = parseFloat(p.qty) || 0;
   if (boughtQty <= 0) return;
 
-  // 1. Добавляем купленное на остаток (переводим пачки в штуки)
-  let stockToAdd = boughtQty;
+  // Если это упакованный товар (яйца, сосиски), при покупке берется целая упаковка
   if (isPackaged(p)) {
-    stockToAdd = boughtQty * p.piecesPerPack;
+    const packagesToBuy = Math.ceil(boughtQty / p.piecesPerPack);
+    boughtQty = packagesToBuy * p.piecesPerPack;
   }
+
+  // Добавляем к остаткам (в штуках или граммах)
+  p.stock = (parseFloat(p.stock) || 0) + boughtQty;
   
-  p.stock = (parseFloat(p.stock) || 0) + stockToAdd;
+  // Обнуляем список покупок (товар уходит из списка)
   p.qty = 0;
   
   await persist();
   
-  // 2. 🔥 СРАЗУ СПИСЫВАЕМ ТО, ЧТО ЗАПЛАНИРОВАНО НА СЕГОДНЯ
-  // Это заставит остаток сразу показать 8 яиц или 300 г кукурузы.
+  // 🔥 Сразу списываем то, что запланировано на сегодня, чтобы в остатках было 8 яиц, а не 10
   autoDeductPastDays();
   
   renderShoppingList(); 

@@ -2254,57 +2254,45 @@ function autoDeductPastDays() {
   let deducted = false;
 
   for (const date of Object.keys(days)) {
-    if (date > today) continue; // Берем только прошедшие и сегодняшний день
-    
+    if (date > today) continue; 
     const day = days[date];
     if (!day || !day.meals) continue;
-    if (day.deducted) continue; // Уже списывали
-
-    const hasItems = day.meals.some(m => m.userItems && Object.values(m.userItems).some(arr => arr.length > 0));
-    if (!hasItems) continue;
-
-    // Собираем все продукты за день
-    const productGrams = {};
+    
+    let dayDeducted = false;
     day.meals.forEach(meal => {
-      Object.values(meal.userItems || {}).forEach(items => {
-        items.forEach(it => { 
-          productGrams[it.productId] = (productGrams[it.productId] || 0) + it.grams; 
-        });
+      if (meal.consumed) return; // Пропускаем, если уже списали вручную
+      const hasItems = meal.userItems && Object.values(meal.userItems).some(arr => arr.length > 0);
+      if (!hasItems) return;
+
+      const productGrams = {};
+      Object.values(meal.userItems).forEach(items => {
+        items.forEach(it => { productGrams[it.productId] = (productGrams[it.productId] || 0) + it.grams; });
       });
-    });
 
-    // Списываем из остатков
-    Object.entries(productGrams).forEach(([pid, grams]) => {
-      const product = products.find(x => String(x.id) === String(pid));
-      if (!product) return;
-      
-      // Переводим нужные граммы в штуки (если товар штучный)
-      let primaryNeeded = grams;
-      if (product.unitType === 'pc' && product.gramPerPiece > 0) {
-        primaryNeeded = grams / product.gramPerPiece;
-      }
-
-      const stock = parseFloat(product.stock) || 0;
-
-      if (stock >= primaryNeeded) {
-        // Хватает — списываем
-        product.stock = stock - primaryNeeded;
-      } else {
-        // Не хватает — списываем то, что есть (в 0), а дефицит в список покупок
-        const deficit = primaryNeeded - stock;
-        product.stock = 0;
+      for (const [pid, grams] of Object.entries(productGrams)) {
+        const product = products.find(x => String(x.id) === String(pid));
+        if (!product) continue;
         
-        let qtyToAdd = 0;
-        if (isPackaged(product)) qtyToAdd = Math.ceil(deficit / product.piecesPerPack);
-        else if (product.unitType === 'pc') qtyToAdd = Math.ceil(deficit);
-        else qtyToAdd = deficit;
+        let primaryNeeded = grams;
+        if (product.unitType === 'pc' && product.gramPerPiece > 0) {
+          primaryNeeded = grams / product.gramPerPiece;
+        }
 
-        product.qty = (parseFloat(product.qty) || 0) + qtyToAdd;
+        const stock = parseFloat(product.stock) || 0;
+        if (stock >= primaryNeeded) {
+          product.stock = stock - primaryNeeded;
+        } else {
+          const deficit = primaryNeeded - stock;
+          product.stock = 0;
+          let qtyToAdd = isPackaged(product) ? Math.ceil(deficit / product.piecesPerPack) : (product.unitType === 'pc' ? Math.ceil(deficit) : deficit);
+          product.qty = (parseFloat(product.qty) || 0) + qtyToAdd;
+        }
       }
+      meal.consumed = true;
+      dayDeducted = true;
     });
     
-    day.deducted = true;
-    deducted = true;
+    if (dayDeducted) deducted = true;
   }
   
   if (deducted) { 

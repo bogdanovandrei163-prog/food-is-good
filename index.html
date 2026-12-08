@@ -1311,7 +1311,48 @@ function productSubtotal(p) {
   if (p.unitType === 'pc') return q * pr;
   return (q / 1000) * pr;
 }
+function rebuildShoppingList() {
+  const totalNeeded = {};
+  const today = toISO(new Date());
 
+  // 1. Собираем потребности по всем дням (только начиная с сегодняшнего)
+  Object.keys(days).forEach(date => {
+    if (date < today) return;
+    const day = days[date];
+    if (!day || !day.meals) return;
+    
+    day.meals.forEach(meal => {
+      if (meal.consumed) return; // Если уже приготовили и списали — в покупки не идет
+      
+      Object.values(meal.userItems || {}).forEach(items => {
+        items.forEach(it => {
+          totalNeeded[it.productId] = (totalNeeded[it.productId] || 0) + it.grams;
+        });
+      });
+    });
+  });
+
+  // 2. Пересчитываем количество для каждого продукта
+  products.forEach(p => {
+    const grams = totalNeeded[p.id] || 0;
+    let primaryNeeded = grams;
+    if (p.unitType === 'pc' && p.gramPerPiece > 0) {
+      primaryNeeded = grams / p.gramPerPiece;
+    }
+
+    const stock = parseFloat(p.stock) || 0;
+    const deficit = primaryNeeded - stock;
+
+    let autoQty = 0;
+    if (deficit > 0) {
+      autoQty = isPackaged(p) ? Math.ceil(deficit / p.piecesPerPack) : (p.unitType === 'pc' ? Math.ceil(deficit) : deficit);
+    }
+    
+    // Прибавляем то, что пользователь добавил вручную
+    const manual = parseFloat(p.manualQty) || 0;
+    p.qty = autoQty + manual;
+  });
+}
 function formatQty(p) {
   if (isPackaged(p)) {
     const totalPieces = getPackagedTotalPiecesToBuy(p);
@@ -2239,72 +2280,19 @@ window.saveMeal = async (mealId, silent = false) => {
   const meal = findMeal(mealId);
   if (!meal) return;
   if (viewingUserId) { alert('Режим просмотра. Сохранение недоступно.'); return; }
-
-  // Собираем все продукты из этого приёма пищи
-  const productGrams = {};
-  Object.values(meal.userItems || {}).forEach(items => {
-    items.forEach(it => {
-      productGrams[it.productId] = (productGrams[it.productId] || 0) + it.grams;
-    });
-  });
-
-  const ids = Object.keys(productGrams);
-  if (ids.length === 0) { 
-    if (!silent) alert('В этом приёме пищи нет продуктов.'); 
-    return; 
-  }
   
-  if (!silent && meal.savedToShopping && !confirm('Этот приём пищи уже сохранялся. Добавить продукты в список покупок ещё раз?')) return;
-
-  let summary = 'Добавлено в список покупок:\n';
-  
-  for (const pid of ids) {
-    const product = products.find(x => String(x.id) === String(pid));
-    if (!product) continue;
-
-    const gramsNeeded = productGrams[pid];
-    
-    // 1. Переводим граммы в первичные единицы (штуки или граммы)
-    let primaryNeeded = gramsNeeded;
-    if (product.unitType === 'pc' && product.gramPerPiece > 0) {
-      primaryNeeded = gramsNeeded / product.gramPerPiece; // в штуках
-    }
-
-    const stock = parseFloat(product.stock) || 0;
-    const deficit = primaryNeeded - stock; // Сколько не хватает (в штуках или граммах)
-
-    if (deficit > 0) {
-      let qtyToAdd = 0;
-      
-      if (isPackaged(product)) {
-        qtyToAdd = Math.ceil(deficit / product.piecesPerPack);
-      } else if (product.unitType === 'pc') {
-        qtyToAdd = Math.ceil(deficit);
-      } else {
-        qtyToAdd = deficit;
-      }
-
-      product.qty = (parseFloat(product.qty) || 0) + qtyToAdd;
-      
-      const unitLabel = isPackaged(product) ? 'упак.' : (product.unitType === 'pc' ? 'шт' : 'г');
-      summary += `• ${product.name}: +${qtyToAdd.toFixed(2)} ${unitLabel}\n`;
-    }
-  }
-
+  // Помечаем, что меню сохранено
   meal.savedToShopping = true;
+  
+  // 🔥 Пересчитываем весь список покупок с нуля (учитывая остатки и всех участников)
+  rebuildShoppingList();
   
   await persist(); 
   renderShoppingList(); 
   renderProducts(); 
   renderMenu();
   
-  if (!silent) {
-    if (summary === 'Добавлено в список покупок:\n') {
-      alert('Все продукты уже есть на остатках в нужном количестве. Покупки не требуются.');
-    } else {
-      alert(summary);
-    }
-  }
+  if (!silent) alert('Список покупок обновлен.');
 };
 
 /* ============ АВТОСПИСАНИЕ ============ */

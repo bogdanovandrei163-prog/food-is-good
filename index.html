@@ -1371,6 +1371,59 @@ window.closeImageModal = () => {
   setTimeout(() => { document.getElementById('fullImage').src = ''; }, 300);
 };
 
+window.consumeMealFromStock = async (date, mealId) => {
+  const day = getDay(date);
+  const meal = day.meals.find(m => m.id === mealId);
+  if (!meal) return;
+
+  if (meal.consumed) {
+    if (!confirm('Этот приём пищи уже списан с остатков. Списать ещё раз?')) return;
+  }
+
+  const productGrams = {};
+  Object.values(meal.userItems || {}).forEach(items => {
+    items.forEach(it => {
+      productGrams[it.productId] = (productGrams[it.productId] || 0) + it.grams;
+    });
+  });
+
+  let summary = 'Списано с остатков:\n';
+  let hasDeficit = false;
+
+  for (const [pid, grams] of Object.entries(productGrams)) {
+    const product = products.find(x => String(x.id) === String(pid));
+    if (!product) continue;
+
+    let primaryNeeded = grams;
+    if (product.unitType === 'pc' && product.gramPerPiece > 0) {
+      primaryNeeded = grams / product.gramPerPiece;
+    }
+
+    const stock = parseFloat(product.stock) || 0;
+    if (stock >= primaryNeeded) {
+      product.stock = stock - primaryNeeded;
+      summary += `• ${product.name}: -${primaryNeeded.toFixed(2)} ${product.unitType === 'pc' ? 'шт' : 'г'}\n`;
+    } else {
+      const deficit = primaryNeeded - stock;
+      product.stock = 0;
+      hasDeficit = true;
+      
+      let qtyToAdd = isPackaged(product) ? Math.ceil(deficit / product.piecesPerPack) : (product.unitType === 'pc' ? Math.ceil(deficit) : deficit);
+      product.qty = (parseFloat(product.qty) || 0) + qtyToAdd;
+      summary += `• ${product.name}: не хватило ${deficit.toFixed(2)} ${product.unitType === 'pc' ? 'шт' : 'г'}. Остаток 0, добавлено в покупки.\n`;
+    }
+  }
+
+  meal.consumed = true;
+  await persist();
+  renderStock();
+  renderProducts();
+  renderShoppingList();
+  renderMenu();
+  closeMealDetails();
+  alert(summary);
+};
+
 window.openMealDetails = (date, mealId) => {
   const meal = getDay(date).meals.find(m => m.id === mealId);
   if (!meal) return;
@@ -1391,6 +1444,17 @@ window.openMealDetails = (date, mealId) => {
   });
   if (!itemsHtml) itemsHtml = '<div class="empty-msg">Нет продуктов</div>';
   document.getElementById('detailsUsers').innerHTML = itemsHtml;
+  
+  // 🔥 ДОБАВЛЯЕМ КНОПКУ "МЕНЮ ГОТОВО"
+  const modalContent = document.querySelector('#mealDetailsModal .modal-content');
+  let actionsDiv = modalContent.querySelector('.modal-actions');
+  if (actionsDiv) {
+    actionsDiv.innerHTML = `
+      <button type="button" class="primary-btn" onclick="consumeMealFromStock('${date}','${mealId}')" style="background: var(--success);">✅ Меню готово (Списать)</button>
+      <button type="button" class="small-btn" onclick="closeMealDetails()">Закрыть</button>
+    `;
+  }
+  
   document.getElementById('mealDetailsModal').classList.remove('hidden');
 };
 window.closeMealDetails = () => document.getElementById('mealDetailsModal').classList.add('hidden');

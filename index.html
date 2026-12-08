@@ -1447,7 +1447,6 @@ window.consumeMealFromStock = async (date, mealId) => {
   });
 
   let summary = 'Списано с остатков:\n';
-  let hasDeficit = false;
 
   for (const [pid, grams] of Object.entries(productGrams)) {
     const product = products.find(x => String(x.id) === String(pid));
@@ -1465,16 +1464,14 @@ window.consumeMealFromStock = async (date, mealId) => {
     } else {
       const deficit = primaryNeeded - stock;
       product.stock = 0;
-      hasDeficit = true;
-      
-      let qtyToAdd = isPackaged(product) ? Math.ceil(deficit / product.piecesPerPack) : (product.unitType === 'pc' ? Math.ceil(deficit) : deficit);
-      product.qty = (parseFloat(product.qty) || 0) + qtyToAdd;
-      summary += `• ${product.name}: не хватило ${deficit.toFixed(2)} ${product.unitType === 'pc' ? 'шт' : 'г'}. Остаток 0, добавлено в покупки.\n`;
+      summary += `• ${product.name}: не хватило ${deficit.toFixed(2)} ${product.unitType === 'pc' ? 'шт' : 'г'}. Остаток 0.\n`;
     }
   }
 
   meal.consumed = true;
+  rebuildShoppingList(); 
   await persist();
+  
   renderStock();
   renderProducts();
   renderShoppingList();
@@ -1664,7 +1661,6 @@ window.addToShoppingList = () => {
      qtyNative = qty * product.piecesPerPack;
   }
 
-  // Сохраняем ручное добавление
   product.manualQty = (parseFloat(product.manualQty) || 0) + qtyNative;
   
   rebuildShoppingList();
@@ -1682,19 +1678,17 @@ window.checkoutProduct = async (id) => {
   let boughtQty = parseFloat(p.qty) || 0;
   if (boughtQty <= 0) return;
 
-  if (isPackaged(p)) {
-    const packagesToBuy = Math.ceil(boughtQty / p.piecesPerPack);
-    boughtQty = packagesToBuy * p.piecesPerPack;
-  }
-
-  // Зачисляем на остаток
+  // В p.qty уже лежит правильное количество в штуках или граммах
+  // (например, 10 шт для упаковки яиц)
   p.stock = (parseFloat(p.stock) || 0) + boughtQty;
-  p.manualQty = 0; // Обнуляем ручную добавку
+  p.qty = 0;
+  p.manualQty = 0;
   
-  rebuildShoppingList(); // Пересчитываем список (там уже будет 0)
+  rebuildShoppingList();
   await persist();
   
-  autoDeductPastDays(); // Сразу списываем то, что нужно на сегодня
+  // Сразу списываем то, что запланировано на сегодня
+  autoDeductPastDays();
   
   renderShoppingList(); 
   renderProducts(); 
@@ -1705,18 +1699,13 @@ window.removeFromShoppingList = (id) => {
   if (!confirm('Убрать этот товар из списка покупок?')) return;
   const p = products.find(x => String(x.id) === String(id));
   if (!p) return;
-  if (isPackaged(p)) {
-    // Убираем только ручную добавку; план остаётся
-    if ((parseFloat(p.qty) || 0) > 0) {
-      p.qty = 0;
-    } else {
-      alert('Этот товар добавлен в список автоматически по составленному меню. Чтобы убрать — удалите его из меню или уменьшите план.');
-      return;
-    }
-  } else {
-    p.qty = 0;
-  }
-  persist(); renderShoppingList(); renderProducts();
+  
+  p.qty = 0;
+  p.manualQty = 0;
+  
+  persist(); 
+  renderShoppingList(); 
+  renderProducts();
 };
 
 function renderShoppingList() {
@@ -1728,57 +1717,52 @@ function renderShoppingList() {
       products.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
     select.value = currentVal;
   }
-  const toBuy = products.filter(p => {
-    if (isPackaged(p)) return getPackagedTotalPiecesToBuy(p) > 0;
-    return (parseFloat(p.qty) || 0) > 0;
-  });
+  
+  const toBuy = products.filter(p => (parseFloat(p.qty) || 0) > 0);
+  
   if (toBuy.length === 0) {
     c.innerHTML = '<div class="empty-msg">Список покупок пуст. Добавьте продукты выше или сохраните продукты из меню.</div>'; return;
   }
+  
   const groups = {};
   toBuy.forEach(p => { const key = (p.store || '').trim() || '— Без магазина —'; (groups[key] ||= []).push(p); });
   const stores = Object.keys(groups).sort((a,b) => a.localeCompare(b,'ru'));
   let html = '';
   let grandTotal = 0;
+  
   stores.forEach(store => {
     const items = groups[store].slice().sort((a,b) => a.name.localeCompare(b.name,'ru'));
     const storeTotal = items.reduce((s,p) => s + productSubtotal(p), 0);
     grandTotal += storeTotal;
+    
     html += `<div class="store-group">
       <div class="store-header"><span>🏪 ${esc(store)}</span></div>
       <div class="store-body"><ul class="shopping-list">`;
+      
     items.forEach(p => {
       const qtyDisplay = formatQty(p);
       const imgHtml = p.imageUrl
         ? `<img src="${p.imageUrl}" class="shopping-img" onclick="event.stopPropagation();viewImage('${p.imageUrl}')" title="Фото">`
         : `<div class="shopping-img-placeholder">📦</div>`;
-      let hint = '';
-      if (isPackaged(p)) {
-        const needed = getPackagedPiecesNeeded(p);
-        const manual = parseFloat(p.qty) || 0;
-        if (needed > 0) hint = `По плану меню: ${needed.toFixed(0)} шт`;
-        if (manual > 0) hint += (hint ? ' · ' : '') + `Вручную: ${(manual / p.piecesPerPack).toFixed(2)} упак.`;
-      }
+        
       html += `<li>
         ${imgHtml}
         <div class="shopping-details">
           <strong>${esc(p.name)}</strong>
           <span class="shopping-qty">Купить: ${qtyDisplay}</span>
-          ${hint ? `<span class="shopping-hint">${esc(hint)}</span>` : ''}
         </div>
-        
-        <!-- 🔥 ЗАМЕНИЛИ ГАЛОЧКУ НА КНОПКУ ПЕРЕНОСА В ОСТАТКИ -->
         <button class="small-btn primary" onclick="checkoutProduct('${p.id}')" style="background: var(--success); border-color: var(--success); white-space: nowrap; display: flex; align-items: center; gap: 5px;" title="Переместить в остатки">
           ✅ Куплино
         </button>
-        
         <button class="delete-btn" style="padding: 4px 8px; margin-left: 5px;" onclick="removeFromShoppingList('${p.id}')" title="Убрать">✕</button>
       </li>`;
     });
+    
     html += `</ul></div>
       <div class="store-bottom-total"><span>Итого по магазину</span><span>${storeTotal.toFixed(2)} ₽</span></div>
     </div>`;
   });
+  
   html += `<div class="grand-total"><span>💰 Итого по всем магазинам</span><span>${grandTotal.toFixed(2)} ₽</span></div>`;
   c.innerHTML = html;
 }
@@ -2288,7 +2272,7 @@ function autoDeductPastDays() {
     
     let dayDeducted = false;
     day.meals.forEach(meal => {
-      if (meal.consumed) return; // Пропускаем, если уже списали вручную
+      if (meal.consumed) return; 
       const hasItems = meal.userItems && Object.values(meal.userItems).some(arr => arr.length > 0);
       if (!hasItems) return;
 
@@ -2312,8 +2296,6 @@ function autoDeductPastDays() {
         } else {
           const deficit = primaryNeeded - stock;
           product.stock = 0;
-          let qtyToAdd = isPackaged(product) ? Math.ceil(deficit / product.piecesPerPack) : (product.unitType === 'pc' ? Math.ceil(deficit) : deficit);
-          product.qty = (parseFloat(product.qty) || 0) + qtyToAdd;
         }
       }
       meal.consumed = true;
@@ -2324,6 +2306,7 @@ function autoDeductPastDays() {
   }
   
   if (deducted) { 
+    rebuildShoppingList();
     persist(); 
     renderStock(); 
     renderProducts(); 

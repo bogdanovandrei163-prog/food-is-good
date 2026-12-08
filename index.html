@@ -1711,9 +1711,12 @@ function renderShoppingList() {
           <span class="shopping-qty">Купить: ${qtyDisplay}</span>
           ${hint ? `<span class="shopping-hint">${esc(hint)}</span>` : ''}
         </div>
-        <label class="shopping-check" title="Отметить как купленное">
-          <input type="checkbox" onchange="checkoutProduct('${p.id}')">
-        </label>
+        
+        <!-- 🔥 ЗАМЕНИЛИ ГАЛОЧКУ НА КНОПКУ ПЕРЕНОСА В ОСТАТКИ -->
+        <button class="small-btn primary" onclick="checkoutProduct('${p.id}')" style="background: var(--success); border-color: var(--success); white-space: nowrap; display: flex; align-items: center; gap: 5px;" title="Переместить в остатки">
+          ✅ В остатки
+        </button>
+        
         <button class="delete-btn" style="padding: 4px 8px; margin-left: 5px;" onclick="removeFromShoppingList('${p.id}')" title="Убрать">✕</button>
       </li>`;
     });

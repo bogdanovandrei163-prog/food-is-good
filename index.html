@@ -1329,9 +1329,23 @@ function formatPrice(p) {
 
 function formatStock(p) {
   const s = parseFloat(p.stock) || 0;
-  if (p.unitType === 'pc') return `${s.toFixed(2)} шт`;
-  if (p.subUnit === 'kg') return `${(s/1000).toFixed(2)} кг`;
-  return `${s.toFixed(1)} г`;
+  
+  if (p.unitType === 'weight') {
+    if (p.subUnit === 'ml') return `${s.toFixed(0)} мл`;
+    if (p.subUnit === 'kg') return s >= 1000 ? `${(s/1000).toFixed(2)} кг` : `${s.toFixed(0)} г`;
+    return `${s.toFixed(0)} г`;
+  }
+  
+  if (p.unitType === 'pc') {
+    if (isPackaged(p)) return `${s.toFixed(2)} шт`;
+    if (p.gramPerPiece > 0) {
+      const grams = s * p.gramPerPiece;
+      const unit = p.subUnit === 'ml' ? 'мл' : 'г';
+      return `${grams.toFixed(0)} ${unit} (${s.toFixed(2)} шт)`;
+    }
+    return `${s.toFixed(2)} шт`;
+  }
+  return `${s}`;
 }
 
 // Форматирование количества в строке меню для конкретного item

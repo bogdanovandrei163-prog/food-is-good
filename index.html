@@ -808,6 +808,29 @@ async function saveDay(date, uid) {
     throw e;
   }
 }
+// Рецепты
+async function saveRecipeToDB(recipe) {
+  await tursoDb.execute({
+    sql: `INSERT INTO recipes (id, name, category, description, image_url, author_id, author_email) 
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET name=excluded.name, category=excluded.category, 
+          description=excluded.description, image_url=excluded.image_url`,
+    args: [recipe.id, recipe.name, recipe.category, recipe.description, recipe.imageUrl, recipe.authorId, recipe.authorEmail]
+  });
+  
+  await tursoDb.execute({ sql: "DELETE FROM recipe_items WHERE recipe_id = ?", args: [recipe.id] });
+  for (const item of recipe.items) {
+    await tursoDb.execute({
+      sql: "INSERT INTO recipe_items (id, recipe_id, product_id, grams) VALUES (?, ?, ?, ?)",
+      args: [newId(), recipe.id, item.productId, item.grams]
+    });
+  }
+}
+
+async function deleteRecipeFromDB(id) {
+  await tursoDb.execute({ sql: "DELETE FROM recipes WHERE id = ?", args: [id] });
+  await tursoDb.execute({ sql: "DELETE FROM recipe_items WHERE recipe_id = ?", args: [id] });
+}
 // Универсальная функция сохранения (вызывается после изменений в UI)
 async function persist() {
   if (!auth.currentUser || viewingUserId) return;

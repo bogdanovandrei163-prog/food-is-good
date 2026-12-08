@@ -321,32 +321,41 @@ th{background:#f8fafc;font-weight:600;font-size:.85rem}
         <label>Белок (г/100г)<input type="number" id="editProtein" step="0.1" min="0" value="0"></label>
         <label>Клетчатка (г/100г)<input type="number" id="editFiber" step="0.1" min="0" value="0"></label>
         <label>Ккал (на 100г)<input type="number" id="editKcal" step="1" min="0" value="0"></label>
-        <label>Категория продукта
+        
+        <!-- 🔥 ЕДИНИЦА ИСПОЛЬЗОВАНИЯ В РЕЦЕПТЕ -->
+        <label>Как используется в рецепте?
           <select id="editUnitType" onchange="updateUnitLabels()">
-            <option value="pc">Штучный товар</option>
-            <option value="weight">Весовой товар</option>
+            <option value="weight">Весовой (граммы / миллилитры)</option>
+            <option value="pc">Штучный (кукуруза, яйца и т.д.)</option>
           </select>
         </label>
-        <label id="pcSubUnitLabel">Единица штучного товара
+        
+        <label id="pcSubUnitLabel">Единица использования штучного товара
           <select id="editPcSubUnit" onchange="updateUnitLabels()">
-            <option value="g">Граммы</option>
-            <option value="ml">Миллилитры</option>
-            <option value="pack">Упаковка (штуки в пачке)</option>
+            <option value="g">В граммах (например, кукуруза 340 г, отрезаем 85 г)</option>
+            <option value="ml">В миллилитрах (например, бутылка, отливаем 100 мл)</option>
+            <option value="pack">В штуках (например, яйца, берем 2 шт)</option>
           </select>
         </label>
-        <label id="weightSubUnitLabel" class="hidden">Единица весового товара
+        
+        <label id="weightSubUnitLabel" class="hidden">Единица ПОКУПКИ в магазине
           <select id="editWeightSubUnit">
-            <option value="kg">Килограммы</option>
-            <option value="g">Граммы</option>
+            <option value="kg">Килограммы (весовой развес)</option>
+            <option value="g">Граммы (фикс. упаковка)</option>
           </select>
         </label>
-        <label id="gramPerPieceLabel">Граммовка 1 шт (г/мл)
+        
+        <!-- 🔥 ВЕС 1 ШТ ИЛИ УПАКОВКИ (Нужен для пересчета) -->
+        <label id="gramPerPieceLabel">Вес 1 шт / всей упаковки (г/мл)
           <input type="number" id="editGramPerPiece" step="0.1" min="0" value="0">
         </label>
-        <label id="piecesPerPackLabel" class="hidden">Штук в пачке (шт)
-          <input type="number" id="editPiecesPerPack" step="1" min="1" value="0">
+        
+        <!-- 🔥 КОЛИЧЕСТВО ШТУК В УПАКОВКЕ (Для яиц и пачек) -->
+        <label id="piecesPerPackLabel">Штук в упаковке (если покупается пачкой)
+          <input type="number" id="editPiecesPerPack" step="1" min="0" value="0">
         </label>
-        <label><span id="priceLabelText">Цена за 1 шт (₽)</span>
+        
+        <label><span id="priceLabelText">Цена за 1 шт / упак (₽)</span>
           <input type="number" id="editPrice" step="0.01" min="0" value="0">
         </label>
         <label>Фото продукта (необязательно)
@@ -1182,12 +1191,15 @@ window.closeProductModal = () => { document.getElementById('productModal').class
 window.updateUnitLabels = () => {
   const unit = document.getElementById('editUnitType').value;
   const isPc = unit === 'pc';
+  
+  // Показываем нужные поля
   document.getElementById('pcSubUnitLabel').classList.toggle('hidden', !isPc);
   document.getElementById('weightSubUnitLabel').classList.toggle('hidden', isPc);
-  document.getElementById('gramPerPieceLabel').classList.toggle('hidden', !isPc);
-  const isPack = isPc && document.getElementById('editPcSubUnit').value === 'pack';
-  document.getElementById('piecesPerPackLabel').classList.toggle('hidden', !isPack);
-  document.getElementById('priceLabelText').textContent = isPc ? 'Цена за 1 шт (₽)' : 'Цена за 1 кг (₽)';
+  document.getElementById('gramPerPieceLabel').classList.remove('hidden');
+  document.getElementById('piecesPerPackLabel').classList.remove('hidden');
+  
+  // Меняем текст подсказки для цены
+  document.getElementById('priceLabelText').textContent = isPc ? 'Цена за 1 шт / упак (₽)' : 'Цена за 1 кг (₽)';
 };
 
 window.handleProductSave = async (event) => {

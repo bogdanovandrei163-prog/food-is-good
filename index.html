@@ -1334,10 +1334,12 @@ function rebuildShoppingList() {
 
   // 2. Пересчитываем количество для каждого продукта
   products.forEach(p => {
-    const grams = totalNeeded[p.id] || 0;
-    let primaryNeeded = grams;
+    const gramsNeeded = totalNeeded[p.id] || 0;
+    let primaryNeeded = gramsNeeded;
+    
+    // Переводим потребность рецепта в штуки (если это штучный товар)
     if (p.unitType === 'pc' && p.gramPerPiece > 0) {
-      primaryNeeded = grams / p.gramPerPiece;
+      primaryNeeded = gramsNeeded / p.gramPerPiece;
     }
 
     const stock = parseFloat(p.stock) || 0;
@@ -1345,7 +1347,15 @@ function rebuildShoppingList() {
 
     let autoQty = 0;
     if (deficit > 0) {
-      autoQty = isPackaged(p) ? Math.ceil(deficit / p.piecesPerPack) : (p.unitType === 'pc' ? Math.ceil(deficit) : deficit);
+      if (isPackaged(p)) {
+        // Округляем вверх до целых упаковок, затем переводим обратно в штуки
+        const packsNeeded = Math.ceil(deficit / p.piecesPerPack);
+        autoQty = packsNeeded * p.piecesPerPack;
+      } else if (p.unitType === 'pc') {
+        autoQty = Math.ceil(deficit); // Округляем до целых штук
+      } else {
+        autoQty = deficit; // Для весовых оставляем граммы
+      }
     }
     
     // Прибавляем то, что пользователь добавил вручную
@@ -1353,23 +1363,22 @@ function rebuildShoppingList() {
     p.qty = autoQty + manual;
   });
 }
+
 function formatQty(p) {
+  const qty = parseFloat(p.qty) || 0;
+  if (qty <= 0) return '0';
+  
   if (isPackaged(p)) {
-    const totalPieces = getPackagedTotalPiecesToBuy(p);
-    if (totalPieces <= 0) return '0';
-    const packages = Math.ceil(totalPieces / p.piecesPerPack);
-    const piecesToBuy = packages * p.piecesPerPack;
-    const needed = getPackagedPiecesNeeded(p);
-    let display = `${packages} упак. (${piecesToBuy} шт)`;
-    if (needed > 0 && piecesToBuy !== needed) display += ` — нужно ${needed.toFixed(0)} шт`;
-    return display;
+    const packs = qty / p.piecesPerPack;
+    return `${packs.toFixed(2)} упак. (${qty.toFixed(0)} шт)`;
   }
-  const q = parseFloat(p.qty) || 0;
   if (p.unitType === 'pc') {
-    return `${q.toFixed(2)} шт`;
+    return `${qty.toFixed(2)} шт`;
   }
-  if (p.subUnit === 'kg') return `${(q/1000).toFixed(2)} кг`;
-  return `${q.toFixed(1)} г`;
+  if (p.subUnit === 'kg') {
+    return `${(qty/1000).toFixed(2)} кг`;
+  }
+  return `${qty.toFixed(1)} г`;
 }
 
 function formatPrice(p) {

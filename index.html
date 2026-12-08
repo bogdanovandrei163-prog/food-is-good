@@ -812,21 +812,23 @@ async function saveDay(date, uid) {
 async function persist() {
   if (!auth.currentUser || viewingUserId) return;
   const uid = auth.currentUser.uid;
+  
   try {
+    // Сохраняем профили и продукты (это быстро)
     await saveProfiles(uid);
-    for (const p of products) await saveProduct(p, uid);
     
-    // Сохраняем дни по очереди, перехватывая ошибки
-    for (const date of Object.keys(days)) {
-      if (days[date].meals.length > 0) {
-        try {
-          await saveDay(date, uid);
-        } catch (err) {
-          console.error(`Не удалось сохранить день ${date}:`, err);
-          // Не прерываем цикл, идём к следующему дню
-        }
-      }
+    // Продукты тоже можно пакетно, но оставим так для совместимости
+    for (const p of products) {
+      await saveProduct(p, uid);
     }
+
+    // 🔥 Сохраняем все дни ПАРАЛЛЕЛЬНО, а не по очереди
+    const dayPromises = Object.keys(days)
+      .filter(date => days[date].meals && days[date].meals.length > 0)
+      .map(date => saveDay(date, uid));
+      
+    await Promise.all(dayPromises);
+
   } catch (e) {
     console.error("Ошибка сохранения в Turso:", e);
   }
@@ -2008,14 +2010,13 @@ window.applyRecipeToMeal = (recipeId) => {
   const meal = findMeal(pendingMealId);
   if (!meal) return;
 
-  // 🔥 ОЧИЩАЕМ старые продукты и данные в этом приёме пищи
+  // 1. Очищаем старые данные и заполняем новыми
   meal.userItems = {}; 
   meal.dish = recipe.name; 
   meal.recipe = recipe.description || '';
   if (recipe.imageUrl) meal.imageUrl = recipe.imageUrl;
-  meal.savedToShopping = false; // Сбрасываем флаг, чтобы можно было сохранить заново
+  meal.savedToShopping = false;
 
-  // Заполняем новыми продуктами для всех профилей
   profiles.forEach(p => {
     meal.userItems[p.id] = [];
     (recipe.items || []).forEach(it => {
@@ -2026,10 +2027,13 @@ window.applyRecipeToMeal = (recipeId) => {
     });
   });
 
-  persist();
+  // 2. СРАЗУ ОБНОВЛЯЕМ ЭКРАН (Пользователь видит результат мгновенно)
   renderMenu(); 
   renderShoppingList();
   closeSelectRecipeModal();
+
+  // 3. СОХРАНЯЕМ В БАЗУ В ФОНЕ (Не блокируем интерфейс)
+  persist().catch(err => console.error("Фоновая ошибка сохранения:", err));
 };
 
 /* ============ MENU DATA ============ */

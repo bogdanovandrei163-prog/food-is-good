@@ -1723,7 +1723,7 @@ function renderShoppingList() {
         
         <!-- 🔥 ЗАМЕНИЛИ ГАЛОЧКУ НА КНОПКУ ПЕРЕНОСА В ОСТАТКИ -->
         <button class="small-btn primary" onclick="checkoutProduct('${p.id}')" style="background: var(--success); border-color: var(--success); white-space: nowrap; display: flex; align-items: center; gap: 5px;" title="Переместить в остатки">
-          ✅ В остатки
+          ✅ Куплино
         </button>
         
         <button class="delete-btn" style="padding: 4px 8px; margin-left: 5px;" onclick="removeFromShoppingList('${p.id}')" title="Убрать">✕</button>
@@ -2010,12 +2010,33 @@ window.applyRecipeToMeal = (recipeId) => {
   const meal = findMeal(pendingMealId);
   if (!meal) return;
 
-  // 1. Очищаем старые данные и заполняем новыми
+  // 🔥 1. Если старое меню было сохранено в покупки, вычитаем старые продукты из списка
+  if (meal.savedToShopping) {
+    const oldProductGrams = {};
+    Object.values(meal.userItems || {}).forEach(items => {
+      items.forEach(it => {
+        oldProductGrams[it.productId] = (oldProductGrams[it.productId] || 0) + it.grams;
+      });
+    });
+    
+    for (const [pid, grams] of Object.entries(oldProductGrams)) {
+      const p = products.find(x => String(x.id) === String(pid));
+      if (!p) continue;
+      let primaryNeeded = grams;
+      if (p.unitType === 'pc' && p.gramPerPiece > 0) {
+        primaryNeeded = grams / p.gramPerPiece;
+      }
+      // Вычитаем из списка покупок (если ушло в минус, ставим 0)
+      p.qty = Math.max(0, (parseFloat(p.qty) || 0) - primaryNeeded);
+    }
+  }
+
+  // 2. Очищаем старые данные и заполняем новыми
   meal.userItems = {}; 
   meal.dish = recipe.name; 
   meal.recipe = recipe.description || '';
   if (recipe.imageUrl) meal.imageUrl = recipe.imageUrl;
-  meal.savedToShopping = false;
+  meal.savedToShopping = false; // Сбрасываем флаг
 
   profiles.forEach(p => {
     meal.userItems[p.id] = [];
@@ -2027,13 +2048,13 @@ window.applyRecipeToMeal = (recipeId) => {
     });
   });
 
-  // 2. СРАЗУ ОБНОВЛЯЕМ ЭКРАН (Пользователь видит результат мгновенно)
+  // 🔥 3. СРАЗУ добавляем новые продукты в список покупок (без всплывающего окна)
+  saveMeal(meal.id, true);
+
+  // 4. Обновляем интерфейс
   renderMenu(); 
   renderShoppingList();
   closeSelectRecipeModal();
-
-  // 3. СОХРАНЯЕМ В БАЗУ В ФОНЕ (Не блокируем интерфейс)
-  persist().catch(err => console.error("Фоновая ошибка сохранения:", err));
 };
 
 /* ============ MENU DATA ============ */
@@ -2214,7 +2235,7 @@ window.clearMeal = async (mealId) => {
   
   persist().catch(err => console.error("Ошибка сохранения после очистки:", err));
 };
-window.saveMeal = async (mealId) => {
+window.saveMeal = async (mealId, silent = false) => {
   const meal = findMeal(mealId);
   if (!meal) return;
   if (viewingUserId) { alert('Режим просмотра. Сохранение недоступно.'); return; }
@@ -2228,8 +2249,12 @@ window.saveMeal = async (mealId) => {
   });
 
   const ids = Object.keys(productGrams);
-  if (ids.length === 0) { alert('В этом приёме пищи нет продуктов.'); return; }
-  if (meal.savedToShopping && !confirm('Этот приём пищи уже сохранялся. Добавить продукты в список покупок ещё раз?')) return;
+  if (ids.length === 0) { 
+    if (!silent) alert('В этом приёме пищи нет продуктов.'); 
+    return; 
+  }
+  
+  if (!silent && meal.savedToShopping && !confirm('Этот приём пищи уже сохранялся. Добавить продукты в список покупок ещё раз?')) return;
 
   let summary = 'Добавлено в список покупок:\n';
   
@@ -2252,13 +2277,10 @@ window.saveMeal = async (mealId) => {
       let qtyToAdd = 0;
       
       if (isPackaged(product)) {
-        // Если это упаковка (например, яйца 10 шт) — считаем целые пачки
         qtyToAdd = Math.ceil(deficit / product.piecesPerPack);
       } else if (product.unitType === 'pc') {
-        // Если штучный (например, кукуруза 340 г) — считаем целые штуки
         qtyToAdd = Math.ceil(deficit);
       } else {
-        // Если весовой — просто граммы
         qtyToAdd = deficit;
       }
 
@@ -2276,10 +2298,12 @@ window.saveMeal = async (mealId) => {
   renderProducts(); 
   renderMenu();
   
-  if (summary === 'Добавлено в список покупок:\n') {
-    alert('Все продукты уже есть на остатках в нужном количестве. Покупки не требуются.');
-  } else {
-    alert(summary);
+  if (!silent) {
+    if (summary === 'Добавлено в список покупок:\n') {
+      alert('Все продукты уже есть на остатках в нужном количестве. Покупки не требуются.');
+    } else {
+      alert(summary);
+    }
   }
 };
 

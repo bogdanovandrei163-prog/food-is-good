@@ -1649,20 +1649,19 @@ window.addToShoppingList = () => {
   if (!product) return;
   
   let qtyNative = qty;
-  // Если продукт штучный и мы ввели штуки — оставляем как есть.
-  // Если весовой в кг — переводим в граммы.
   if (product.unitType === 'weight' && product.subUnit === 'kg') {
     qtyNative = qty * 1000;
-  }
-  // Для упакованных товаров (isPackaged) qty хранится в штуках.
-  // Если пользователь ввел упаковки, нужно умножить на piecesPerPack.
-  else if (isPackaged(product)) {
+  } else if (isPackaged(product)) {
      qtyNative = qty * product.piecesPerPack;
   }
 
-  product.qty = (parseFloat(product.qty) || 0) + qtyNative;
+  // Сохраняем ручное добавление
+  product.manualQty = (parseFloat(product.manualQty) || 0) + qtyNative;
+  
+  rebuildShoppingList();
   persist();
   renderShoppingList(); renderProducts();
+  
   select.value = ''; qtyInput.value = '';
   updateShopUnitHint();
 };
@@ -1674,22 +1673,19 @@ window.checkoutProduct = async (id) => {
   let boughtQty = parseFloat(p.qty) || 0;
   if (boughtQty <= 0) return;
 
-  // Если это упакованный товар (яйца, сосиски), при покупке берется целая упаковка
   if (isPackaged(p)) {
     const packagesToBuy = Math.ceil(boughtQty / p.piecesPerPack);
     boughtQty = packagesToBuy * p.piecesPerPack;
   }
 
-  // Добавляем к остаткам (в штуках или граммах)
+  // Зачисляем на остаток
   p.stock = (parseFloat(p.stock) || 0) + boughtQty;
+  p.manualQty = 0; // Обнуляем ручную добавку
   
-  // Обнуляем список покупок (товар уходит из списка)
-  p.qty = 0;
-  
+  rebuildShoppingList(); // Пересчитываем список (там уже будет 0)
   await persist();
   
-  // 🔥 Сразу списываем то, что запланировано на сегодня, чтобы в остатках было 8 яиц, а не 10
-  autoDeductPastDays();
+  autoDeductPastDays(); // Сразу списываем то, что нужно на сегодня
   
   renderShoppingList(); 
   renderProducts(); 
@@ -2051,34 +2047,14 @@ window.applyRecipeToMeal = (recipeId) => {
   const meal = findMeal(pendingMealId);
   if (!meal) return;
 
-  // 🔥 1. Если старое меню было сохранено в покупки, вычитаем старые продукты из списка
-  if (meal.savedToShopping) {
-    const oldProductGrams = {};
-    Object.values(meal.userItems || {}).forEach(items => {
-      items.forEach(it => {
-        oldProductGrams[it.productId] = (oldProductGrams[it.productId] || 0) + it.grams;
-      });
-    });
-    
-    for (const [pid, grams] of Object.entries(oldProductGrams)) {
-      const p = products.find(x => String(x.id) === String(pid));
-      if (!p) continue;
-      let primaryNeeded = grams;
-      if (p.unitType === 'pc' && p.gramPerPiece > 0) {
-        primaryNeeded = grams / p.gramPerPiece;
-      }
-      // Вычитаем из списка покупок (если ушло в минус, ставим 0)
-      p.qty = Math.max(0, (parseFloat(p.qty) || 0) - primaryNeeded);
-    }
-  }
-
-  // 2. Очищаем старые данные и заполняем новыми
+  // 1. Очищаем старые данные
   meal.userItems = {}; 
   meal.dish = recipe.name; 
   meal.recipe = recipe.description || '';
   if (recipe.imageUrl) meal.imageUrl = recipe.imageUrl;
-  meal.savedToShopping = false; // Сбрасываем флаг
+  meal.savedToShopping = false; // Сбрасываем, чтобы при сохранении пересчиталось
 
+  // 2. Заполняем новыми продуктами
   profiles.forEach(p => {
     meal.userItems[p.id] = [];
     (recipe.items || []).forEach(it => {
@@ -2089,13 +2065,12 @@ window.applyRecipeToMeal = (recipeId) => {
     });
   });
 
-  // 🔥 3. СРАЗУ добавляем новые продукты в список покупок (без всплывающего окна)
-  saveMeal(meal.id, true);
-
-  // 4. Обновляем интерфейс
+  // 3. Пересчитываем и сохраняем
+  rebuildShoppingList();
   renderMenu(); 
   renderShoppingList();
   closeSelectRecipeModal();
+  persist().catch(err => console.error(err));
 };
 
 /* ============ MENU DATA ============ */
@@ -2174,9 +2149,11 @@ window.removeItem = (mealId, profileId, idx) => {
   if (meal.userItems && meal.userItems[profileId]) {
     meal.userItems[profileId].splice(idx, 1);
     meal.savedToShopping = false;
-    persist();
+    
+    rebuildShoppingList();
     renderMenu();
     renderShoppingList();
+    persist().catch(err => console.error(err));
   }
 };
 
@@ -2191,20 +2168,17 @@ window.updateItemQty = (mealId, profileId, idx, newQty) => {
   const qty = parseFloat(newQty);
   if (isNaN(qty) || qty < 0) return;
   
-  // Переводим штуки обратно в граммы для хранения
   if (p.unitType === 'pc' && p.gramPerPiece > 0) {
     item.grams = qty * p.gramPerPiece;
   } else {
     item.grams = qty;
   }
   
-  meal.savedToShopping = false; // Сбрасываем флаг, так как кол-во изменилось
+  meal.savedToShopping = false; // Сбрасываем флаг, чтобы меню пересохранилось
   
-  // Мгновенно обновляем интерфейс (итоги пересчитаются сами)
+  rebuildShoppingList();
   renderMenu();
   renderShoppingList();
-  
-  // Сохраняем в базу в фоне
   persist().catch(err => console.error(err));
 };
 
@@ -2257,34 +2231,31 @@ window.updateMealInputHint = (mealId, profileId) => {
 
 /* ============ СОХРАНЕНИЕ ПРИЁМА ПИЩИ ============ */
 window.clearMeal = async (mealId) => {
-  if (!confirm('Очистить этот приём пищи? Все продукты, название и рецепт будут удалены.')) return;
+  if (!confirm('Очистить этот приём пищи?')) return;
   
   const meal = findMeal(mealId);
   if (!meal) return;
 
-  // Очищаем все данные, но оставляем ID, название (Завтрак/Обед) и время
   meal.dish = '';
   meal.recipe = '';
   meal.imageUrl = '';
   meal.userItems = {};
   meal.savedToShopping = false;
-  meal.consumed = false; // Сбрасываем флаг списания
+  meal.consumed = false;
 
-  // Обновляем интерфейс и сохраняем в фоне
+  rebuildShoppingList();
   renderMenu();
   renderShoppingList();
-  
-  persist().catch(err => console.error("Ошибка сохранения после очистки:", err));
+  persist().catch(err => console.error(err));
 };
 window.saveMeal = async (mealId, silent = false) => {
   const meal = findMeal(mealId);
   if (!meal) return;
-  if (viewingUserId) { alert('Режим просмотра. Сохранение недоступно.'); return; }
+  if (viewingUserId) { alert('Режим просмотра.'); return; }
   
-  // Помечаем, что меню сохранено
   meal.savedToShopping = true;
   
-  // 🔥 Пересчитываем весь список покупок с нуля (учитывая остатки и всех участников)
+  // Просто пересчитываем весь список заново
   rebuildShoppingList();
   
   await persist(); 

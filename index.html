@@ -1559,10 +1559,14 @@ window.consumeMealFromStock = async (date, mealId) => {
     if (!product) continue;
     
     let primaryNeeded = grams;
-    if (product.unitType === 'pc' && product.subUnit === 'pack') {
-      primaryNeeded = grams / (product.gramPerPiece || 1);
+    // 🔥 ИСПРАВЛЕНИЕ: Переводим граммы в штуки, если у товара есть граммовка 1 шт
+    if (product.unitType === 'pc' && product.gramPerPiece > 0) {
+      primaryNeeded = grams / product.gramPerPiece;
     }
+    
     const stock = parseFloat(product.stock) || 0;
+    
+    // Сравниваем штуки с штуками (или граммы с граммами)
     if (stock < primaryNeeded) {
       shortage.push(`${product.name} (нужно ${formatMealItemQty(product, grams)}, есть ${formatStock(product)})`);
     }
@@ -1580,8 +1584,9 @@ window.consumeMealFromStock = async (date, mealId) => {
     if (!product) continue;
     
     let primaryNeeded = grams;
-    if (product.unitType === 'pc' && product.subUnit === 'pack') {
-      primaryNeeded = grams / (product.gramPerPiece || 1);
+    // 🔥 ИСПРАВЛЕНИЕ: Здесь тоже переводим граммы в штуки перед вычитанием
+    if (product.unitType === 'pc' && product.gramPerPiece > 0) {
+      primaryNeeded = grams / product.gramPerPiece;
     }
     
     product.stock = (parseFloat(product.stock) || 0) - primaryNeeded;

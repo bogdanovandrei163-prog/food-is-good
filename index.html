@@ -1190,17 +1190,22 @@ window.closeProductModal = () => { document.getElementById('productModal').class
 
 window.updateUnitLabels = () => {
   const unit = document.getElementById('editUnitType').value;
+  const subUnit = document.getElementById('editPcSubUnit')?.value || 'g';
   const isPc = unit === 'pc';
-  
+  const isPack = isPc && subUnit === 'pack';
+
   document.getElementById('pcSubUnitLabel').classList.toggle('hidden', !isPc);
   document.getElementById('weightSubUnitLabel').classList.toggle('hidden', isPc);
-  
-  // Поле "Вес 1 шт / упаковки" показываем всегда
   document.getElementById('gramPerPieceLabel').classList.remove('hidden');
-  // Поле "Штук в упаковке" показываем всегда, но оно может быть 0
   document.getElementById('piecesPerPackLabel').classList.remove('hidden');
-  
-  document.getElementById('priceLabelText').textContent = isPc ? 'Цена за 1 шт/упак (₽)' : 'Цена за 1 кг (₽)';
+
+  if (isPack) {
+    document.getElementById('priceLabelText').textContent = 'Цена за 1 упаковку (₽)';
+  } else if (isPc) {
+    document.getElementById('priceLabelText').textContent = 'Цена за 1 шт (₽)';
+  } else {
+    document.getElementById('priceLabelText').textContent = 'Цена за 1 кг (₽)';
+  }
 };
 
 window.handleProductSave = async (event) => {
@@ -1335,23 +1340,27 @@ function getPackagedTotalPiecesToBuy(product) {
 
 /* ============ ФОРМАТИРОВАНИЕ ============ */
 function productSubtotal(p) {
-  if (isPackaged(p)) {
-    const totalPieces = getPackagedTotalPiecesToBuy(p);
-    if (totalPieces <= 0) return 0;
-    const packages = Math.ceil(totalPieces / p.piecesPerPack);
-    const piecesToBuy = packages * p.piecesPerPack;
-    return piecesToBuy * (parseFloat(p.price) || 0);
-  }
   const q = parseFloat(p.qty) || 0;
   const pr = parseFloat(p.price) || 0;
-  if (p.unitType === 'pc') return q * pr;
-  return (q / 1000) * pr;
+  if (q <= 0) return 0;
+
+  if (isPackaged(p)) {
+    // p.qty в штуках. Считаем цену за упаковку
+    const packs = q / p.piecesPerPack;
+    return packs * pr; 
+  }
+  if (p.unitType === 'pc') {
+    // p.qty в штуках. pr — цена за 1 шт
+    return q * pr; 
+  }
+  // p.qty в граммах. pr — цена за 1 кг
+  return (q / 1000) * pr; 
 }
 function rebuildShoppingList() {
   const totalNeeded = {};
   const today = toISO(new Date());
 
-  // Собираем потребности по всем дням (начиная с сегодняшнего)
+  // 1. Собираем потребности по всем дням (начиная с сегодняшнего)
   Object.keys(days).forEach(date => {
     if (date < today) return;
     const day = days[date];
@@ -1361,41 +1370,42 @@ function rebuildShoppingList() {
       if (meal.consumed) return; // Если уже приготовили — в покупки не идет
       Object.values(meal.userItems || {}).forEach(items => {
         items.forEach(it => {
+          // Складываем ВСЕГДА в граммах
           totalNeeded[it.productId] = (totalNeeded[it.productId] || 0) + it.grams;
         });
       });
     });
   });
 
+  // 2. Пересчитываем количество для каждого продукта
   products.forEach(p => {
     const gramsNeeded = totalNeeded[p.id] || 0;
     const stock = parseFloat(p.stock) || 0;
     
-    // Приводим к единой базе (штуки или граммы)
+    // Приводим потребность к единой базе (штуки для штучных, граммы для весовых)
     let primaryNeeded = gramsNeeded;
-    if (p.unitType === 'pc' && p.subUnit === 'pack' && p.gramPerPiece > 0) {
-      primaryNeeded = gramsNeeded / p.gramPerPiece; // нужно штук (яйца)
+    if (p.unitType === 'pc' && p.gramPerPiece > 0) {
+      primaryNeeded = gramsNeeded / p.gramPerPiece; // переводим в штуки
     }
 
     const deficit = primaryNeeded - stock;
     let autoQty = 0;
 
     if (deficit > 0) {
-      if (p.unitType === 'pc' && p.subUnit === 'pack' && p.piecesPerPack > 0) {
-        // Покупка упаковками (яйца)
+      if (isPackaged(p)) {
+        // Упакованный товар (яйца). Округляем до целых пачек, переводим в штуки
         const packsNeeded = Math.ceil(deficit / p.piecesPerPack);
-        autoQty = packsNeeded * p.piecesPerPack; // в штуках
-      } else if (p.unitType === 'pc' && p.gramPerPiece > 0) {
-        // Покупка штуками по весу (кукуруза)
-        const piecesNeeded = Math.ceil(deficit / p.gramPerPiece);
-        autoQty = piecesNeeded * p.gramPerPiece; // в граммах
+        autoQty = packsNeeded * p.piecesPerPack; 
       } else if (p.unitType === 'pc') {
-        autoQty = Math.ceil(deficit); // штуки
+        // Штучный товар (сыр, кукуруза). Округляем до целых штук
+        autoQty = Math.ceil(deficit); 
       } else {
-        autoQty = deficit; // граммы
+        // Весовой товар. Оставляем в граммах
+        autoQty = deficit; 
       }
     }
     
+    // Прибавляем ручное добавление пользователя
     const manual = parseFloat(p.manualQty) || 0;
     p.qty = autoQty + manual;
   });
@@ -1405,15 +1415,9 @@ function formatQty(p) {
   const qty = parseFloat(p.qty) || 0;
   if (qty <= 0) return '0';
 
-  if (p.unitType === 'pc' && p.subUnit === 'pack' && p.piecesPerPack > 0) {
-    // Яйца
+  if (isPackaged(p)) {
     const packs = qty / p.piecesPerPack;
-    return `${packs.toFixed(0)} упак. (${qty.toFixed(0)} шт)`;
-  }
-  if (p.unitType === 'pc' && p.gramPerPiece > 0) {
-    // Кукуруза
-    const pieces = qty / p.gramPerPiece;
-    return `${pieces.toFixed(0)} упак. (${qty.toFixed(0)} г)`;
+    return `${packs.toFixed(2)} упак. (${qty.toFixed(0)} шт)`;
   }
   if (p.unitType === 'pc') {
     return `${qty.toFixed(0)} шт`;
@@ -1426,7 +1430,9 @@ function formatQty(p) {
 
 function formatPrice(p) {
   const pr = (parseFloat(p.price) || 0).toFixed(2);
-  return p.unitType === 'pc' ? `${pr} ₽/шт` : `${pr} ₽/кг`;
+  if (isPackaged(p)) return `${pr} ₽/упак`;
+  if (p.unitType === 'pc') return `${pr} ₽/шт`;
+  return `${pr} ₽/кг`;
 }
 
 function formatStock(p) {
@@ -1452,19 +1458,16 @@ function formatStock(p) {
 
 // Форматирование количества в строке меню для конкретного item
 function formatMealItemQty(product, itemGrams) {
-  // 1. Если продукт весовой ИЛИ штучный, но используется в граммах (кукуруза, тунец)
-  if (product.unitType === 'weight' || (product.unitType === 'pc' && product.subUnit === 'g')) {
-    return `${itemGrams.toFixed(0)} г`;
-  }
-  // 2. Если используется в миллилитрах
-  if (product.subUnit === 'ml') {
-    return `${itemGrams.toFixed(0)} мл`;
-  }
-  // 3. Если штучный и используется в штуках (яйца)
   if (product.unitType === 'pc' && product.subUnit === 'pack') {
+    // Яйца — показываем в штуках
     const pieces = itemGrams / (product.gramPerPiece || 1);
     return `${pieces.toFixed(0)} шт.`;
   }
+  if (product.subUnit === 'ml') {
+    // Жидкости — показываем в мл
+    return `${itemGrams.toFixed(0)} мл`;
+  }
+  // Всё остальное (весовое и штучное в граммах) — показываем в граммах
   return `${itemGrams.toFixed(0)} г`;
 }
 
@@ -1716,7 +1719,7 @@ window.addToShoppingList = () => {
   if (!qty || qty <= 0) { alert('Введите корректное количество'); return; }
   const product = products.find(p => String(p.id) === String(productId));
   if (!product) return;
-  
+
   let qtyNative = qty;
   if (product.unitType === 'weight' && product.subUnit === 'kg') {
     qtyNative = qty * 1000;
@@ -1725,11 +1728,11 @@ window.addToShoppingList = () => {
   }
 
   product.manualQty = (parseFloat(product.manualQty) || 0) + qtyNative;
-  
+
   rebuildShoppingList();
   persist();
   renderShoppingList(); renderProducts();
-  
+
   select.value = ''; qtyInput.value = '';
   updateShopUnitHint();
 };
@@ -1737,24 +1740,22 @@ window.addToShoppingList = () => {
 window.checkoutProduct = async (id) => {
   const p = products.find(x => String(x.id) === String(id));
   if (!p) return;
-  
+
   let boughtQty = parseFloat(p.qty) || 0;
   if (boughtQty <= 0) return;
 
-  // Добавляем на остаток купленное количество (в граммах или штуках)
+  // p.qty уже в правильных первичных единицах (шт или г)
   p.stock = (parseFloat(p.stock) || 0) + boughtQty;
   
-  // Обнуляем список покупок
+  // Обнуляем список покупок и ручную добавку
   p.qty = 0;
   p.manualQty = 0;
-  
-  // Пересчитываем список (чтобы убрать этот продукт из покупок)
+
   rebuildShoppingList();
-  
   await persist();
-  
-  renderShoppingList(); 
-  renderProducts(); 
+
+  renderShoppingList();
+  renderProducts();
   renderStock();
 };
 
@@ -2310,17 +2311,17 @@ window.saveMeal = async (mealId, silent = false) => {
   const meal = findMeal(mealId);
   if (!meal) return;
   if (viewingUserId) { alert('Режим просмотра.'); return; }
-  
+
   meal.savedToShopping = true;
   
-  // Просто пересчитываем весь список заново
+  // Вся магия в пересчете с нуля
   rebuildShoppingList();
   
-  await persist(); 
-  renderShoppingList(); 
-  renderProducts(); 
+  await persist();
+  renderShoppingList();
+  renderProducts();
   renderMenu();
-  
+
   if (!silent) alert('Список покупок обновлен.');
 };
 

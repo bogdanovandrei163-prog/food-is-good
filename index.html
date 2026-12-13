@@ -1505,6 +1505,9 @@ function rebuildShoppingList() {
       }
     }
     
+    // 🔥 ВОТ ЭТА СТРОКА СПАСАЕТ ОТ ДУБЛИРОВАНИЯ:
+    p.autoQty = autoQty; 
+    
     // Прибавляем ручное добавление пользователя
     const manual = parseFloat(p.manualQty) || 0;
     p.qty = autoQty + manual;
@@ -1742,30 +1745,51 @@ function renderProducts() {
     });
     html += `</tbody></table></div></div>`;
   });
-  c.innerHTML = html;
+    c.innerHTML = '<div class="table-responsive">' + html + '</div>';
 }
 
 /* ============ STOCK ============ */
 window.editStock = (id) => {
   const p = products.find(x => String(x.id) === String(id));
   if (!p) return;
-  const currentStock = parseFloat(p.stock) || 0;
-  let promptMsg;
-  if (p.unitType === 'pc') promptMsg = `Введите новый остаток в штуках (текущий: ${currentStock} шт):`;
-  else if (p.subUnit === 'kg') promptMsg = `Введите новый остаток в килограммах (текущий: ${(currentStock/1000).toFixed(3)} кг):`;
-  else promptMsg = `Введите новый остаток в граммах (текущий: ${currentStock} г):`;
-  let newVal = prompt(promptMsg, p.unitType === 'pc' ? currentStock : (p.subUnit === 'kg' ? (currentStock/1000).toFixed(3) : currentStock));
-  if (newVal !== null) {
-    const val = parseFloat(newVal);
-    if (!isNaN(val) && val >= 0) {
-      if (p.unitType === 'pc') p.stock = val;
-      else if (p.subUnit === 'kg') p.stock = val * 1000;
-      else p.stock = val;
-      persist(); renderStock(); renderProducts(); renderShoppingList();
-    }
+  
+  document.getElementById('stockEditId').value = p.id;
+  document.getElementById('stockEditName').value = p.name;
+  
+  let displayQty = parseFloat(p.stock) || 0;
+  if (isPackaged(p) || p.unitType === 'pc') {
+    // оставляем в штуках
+  } else if (p.subUnit === 'kg') {
+    displayQty = displayQty / 1000;
   }
+  
+  document.getElementById('stockEditQty').value = displayQty.toFixed(2);
+  document.getElementById('editStockModal').classList.remove('hidden');
 };
 
+window.closeStockModal = () => document.getElementById('editStockModal').classList.add('hidden');
+
+window.saveStockEdit = async () => {
+  const id = document.getElementById('stockEditId').value;
+  const p = products.find(x => String(x.id) === String(id));
+  if (!p) return;
+
+  let val = parseFloat(document.getElementById('stockEditQty').value);
+  if (isNaN(val) || val < 0) { alert('Некорректное значение'); return; }
+
+  // Переводим килограммы обратно в граммы для базы
+  if (p.unitType === 'weight' && p.subUnit === 'kg') {
+    val = val * 1000;
+  }
+  
+  p.stock = val;
+  await persist().catch(err => console.error(err));
+  
+  closeStockModal();
+  renderStock();
+  renderProducts();
+  renderShoppingList();
+};
 window.clearStock = (id) => {
   const p = products.find(x => String(x.id) === String(id));
   if (p) {
@@ -1798,7 +1822,7 @@ function renderStock() {
     </tr>`;
   });
   html += `</tbody></table>`;
-  c.innerHTML = html;
+   c.innerHTML = '<div class="table-responsive">' + html + '</div>';
 }
 
 /* ============ SHOPPING LIST ============ */
@@ -1923,14 +1947,17 @@ window.confirmCheckout = async () => {
 window.editShoppingQty = (id, val) => {
   const p = products.find(x => String(x.id) === String(id));
   if (!p) return;
+  
   let num = parseFloat(val);
   if (isNaN(num) || num < 0) return;
 
+  // Переводим обратно в базовые единицы (шт или граммы)
   if (isPackaged(p)) num = num * p.piecesPerPack;
   else if (p.unitType === 'weight' && p.subUnit === 'kg') num = num * 1000;
 
-  // Перезаписываем ручное количество
-  p.manualQty = num;
+  // 🔥 Вычисляем ручную добавку так, чтобы итоговое количество было ровно num
+  const auto = parseFloat(p.autoQty) || 0;
+  p.manualQty = Math.max(0, num - auto); 
   p.qty = num; 
   
   persist().catch(err => console.error(err));
@@ -2821,6 +2848,7 @@ function renderDayView(date) {
 }
 /* ============ NAV ============ */
 function renderAll() {
+  renderExpenses();
   renderAboutSection();
   renderProducts();
   renderShoppingList();
@@ -2830,15 +2858,40 @@ function renderAll() {
 }
 
 function showSection() {
-  const tabs = ['new', 'about', 'products', 'shopping', 'stock', 'menu', 'recipes'];
+  const tabs = ['new', 'about', 'products', 'shopping', 'stock', 'menu', 'recipes', 'expenses'];
   const [section, week, day] = location.hash.slice(1).split('/');
   const current = tabs.includes(section) ? section : 'new';
+  
   if (viewingUserId && current !== 'new') exitViewMode(false);
   if (current === 'new') dailyViewDate = viewingUserId ? dailyViewDate : toISO(new Date());
+  
   const isDate = v => /^\d{4}-\d{2}-\d{2}$/.test(v||'');
   menuDay = current==='menu' && isDate(day) ? day : null;
   menuWeek = current==='menu' && isDate(week) ? mondayOf(menuDay||week) : null;
   editingRecipes.clear();
+  
+  // 🔥 Роутинг разделов (вызов нужных функций)
+  if (current === 'menu') renderMenu();
+  else if (current === 'shopping') renderShoppingList();
+  else if (current === 'stock') renderStock();
+  else if (current === 'recipes') renderRecipes();
+  else if (current === 'expenses') renderExpenses(); // 🔥 Вызов отчета
+  else if (current === 'new') renderDailyMenu();
+  
+  window.scrollTo(0,0);
+  
+  // Переключение активных вкладок в меню
+  tabs.forEach(t => {
+    document.getElementById(`section-${t}`).classList.toggle('active', t===current);
+    const tabEl = document.querySelector(`.tab[data-tab="${t}"]`);
+    if (tabEl) tabEl.classList.toggle('active', t===current);
+  });
+  
+  document.getElementById('sidebar').classList.remove('open');
+  document.getElementById('sidebarOverlay').classList.remove('open');
+}
+window.showSection = showSection;
+window.addEventListener('hashchange', showSection);
   
   // 🔥 АВТОСПИСАНИЕ УДАЛЕНО (списание теперь только по кнопке)
   

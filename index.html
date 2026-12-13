@@ -2776,15 +2776,11 @@ function renderDayView(date) {
           <th>Продукт</th><th>Кол-во</th><th style="width:70px;"></th>
         </tr></thead><tbody>`;
         
-        // 🔥 ИСПРАВЛЕННАЯ ЛОГИКА ОТОБРАЖЕНИЯ ЕДИНИЦ
         pItems.forEach((item, idx) => {
           const p = products.find(x => String(x.id) === String(item.productId));
           if (!p) return;
           
-          // Определяем, используется ли продукт в штуках (только если это упаковка)
           const isUsedInPieces = (p.unitType === 'pc' && p.subUnit === 'pack');
-          
-          // Если в штуках - делим граммы на вес 1 шт. Иначе показываем как есть (граммы/мл)
           const val = isUsedInPieces ? (item.grams / (p.gramPerPiece || 1)) : item.grams;
           const step = isUsedInPieces ? "1" : "10";
           
@@ -2846,16 +2842,8 @@ function renderDayView(date) {
   html += `</div>`;
   return html;
 }
-/* ============ NAV ============ */
-function renderAll() {
-  renderExpenses();
-  renderAboutSection();
-  renderProducts();
-  renderShoppingList();
-  renderMenu();
-  renderRecipes();
-  renderStock();
-}
+
+/* ============ EXPENSES ============ */
 function renderExpenses() {
   const c = document.getElementById('expensesContainer');
   if (!c) return;
@@ -2865,7 +2853,6 @@ function renderExpenses() {
     return;
   }
 
-  // Группируем покупки по датам
   const grouped = {};
   expenses.forEach(e => {
     if (!grouped[e.date]) grouped[e.date] = [];
@@ -2883,14 +2870,12 @@ function renderExpenses() {
     </thead>
     <tbody>`;
 
-  // Сортируем даты (сначала новые)
   const sortedDates = Object.keys(grouped).sort((a, b) => b.localeCompare(a));
 
   sortedDates.forEach(date => {
     const dayExps = grouped[date];
     let dayTotal = 0;
     
-    // Выводим каждый товар
     dayExps.forEach(exp => {
       dayTotal += exp.amount;
       html += `<tr>
@@ -2901,22 +2886,28 @@ function renderExpenses() {
       </tr>`;
     });
 
-    // Итог за день
     html += `<tr style="background: #eaf2f8; font-weight: bold;">
       <td colspan="3" style="text-align: right;">Итого за ${formatDate(date)}:</td>
       <td>${dayTotal.toFixed(2)} ₽</td>
     </tr>`;
-    
-    // Разделитель
     html += `<tr><td colspan="4" style="padding: 0; border: none;"><div style="height: 5px; background: #f4f7f6;"></div></td></tr>`;
   });
 
   html += `</tbody></table>`;
-  
-  // Оборачиваем в table-responsive для телефонов
   c.innerHTML = '<div class="table-responsive">' + html + '</div>';
 }
-  
+
+/* ============ NAV ============ */
+function renderAll() {
+  renderAboutSection();
+  renderProducts();
+  renderShoppingList();
+  renderMenu();
+  renderRecipes();
+  renderStock();
+  renderExpenses();
+}
+
 function showSection() {
   const tabs = ['new', 'about', 'products', 'shopping', 'stock', 'menu', 'recipes', 'expenses'];
   const [section, week, day] = location.hash.slice(1).split('/');
@@ -2930,42 +2921,21 @@ function showSection() {
   menuWeek = current==='menu' && isDate(week) ? mondayOf(menuDay||week) : null;
   editingRecipes.clear();
   
-  // 🔥 Роутинг разделов (вызов нужных функций)
   if (current === 'menu') renderMenu();
   else if (current === 'shopping') renderShoppingList();
   else if (current === 'stock') renderStock();
   else if (current === 'recipes') renderRecipes();
-  else if (current === 'expenses') renderExpenses(); // 🔥 Вызов отчета
+  else if (current === 'expenses') renderExpenses();
   else if (current === 'new') renderDailyMenu();
   
   window.scrollTo(0,0);
   
-  // Переключение активных вкладок в меню
   tabs.forEach(t => {
     document.getElementById(`section-${t}`).classList.toggle('active', t===current);
     const tabEl = document.querySelector(`.tab[data-tab="${t}"]`);
     if (tabEl) tabEl.classList.toggle('active', t===current);
   });
   
-  document.getElementById('sidebar').classList.remove('open');
-  document.getElementById('sidebarOverlay').classList.remove('open');
-}
-window.showSection = showSection;
-window.addEventListener('hashchange', showSection);
-  
-  // 🔥 АВТОСПИСАНИЕ УДАЛЕНО (списание теперь только по кнопке)
-  
-  if (current === 'menu') renderMenu();
-  else if (current === 'shopping') renderShoppingList();
-  else if (current === 'stock') renderStock();
-  else if (current === 'recipes') renderRecipes();
-  else if (current === 'new') renderDailyMenu();
-  window.scrollTo(0,0);
-  tabs.forEach(t => {
-    document.getElementById(`section-${t}`).classList.toggle('active', t===current);
-    const tabEl = document.querySelector(`.tab[data-tab="${t}"]`);
-    if (tabEl) tabEl.classList.toggle('active', t===current);
-  });
   document.getElementById('sidebar').classList.remove('open');
   document.getElementById('sidebarOverlay').classList.remove('open');
 }
@@ -2975,7 +2945,6 @@ window.addEventListener('hashchange', showSection);
 /* ============ INIT ============ */
 onAuthStateChanged(auth, async (user) => {
   try {
-    // Скрываем экран загрузки
     const loader = document.getElementById('loadingScreen');
     if (loader) loader.style.display = 'none';
 
@@ -3017,7 +2986,6 @@ onAuthStateChanged(auth, async (user) => {
     }
   } catch (globalError) {
     console.error("Глобальная ошибка инициализации:", globalError);
-    // В любом случае убираем экран загрузки
     const loader = document.getElementById('loadingScreen');
     if (loader) loader.style.display = 'none';
     document.getElementById('authScreen').classList.remove('hidden');

@@ -161,6 +161,12 @@ th{background:#f8fafc;font-weight:600;font-size:.85rem}
 
 .view-mode-banner { background: #fff3cd; color: #856404; padding: 10px 16px; border-radius: 8px; margin-bottom: 12px; font-size: 0.9rem; font-weight: 600; border: 1px solid #ffeeba; }
 
+/* Адаптивность для таблиц */
+.table-responsive {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
 @media(max-width:600px){body{padding:12px}.app-header h1{font-size:1.2rem}.user-info{font-size:.8rem;padding:6px 10px}}
 </style>
 </head>
@@ -210,6 +216,7 @@ th{background:#f8fafc;font-weight:600;font-size:.85rem}
     <a class="tab" href="#shopping" data-tab="shopping">🛍️ Список покупок</a>
     <a class="tab" href="#stock" data-tab="stock">📦 Остатки</a>
     <a class="tab" href="#about" data-tab="about">👤 О себе</a>
+    <a class="tab" href="#expenses" data-tab="expenses">💰 Отчет трат</a>
   </div>
 </nav>
 
@@ -302,9 +309,18 @@ th{background:#f8fafc;font-weight:600;font-size:.85rem}
       </div>
     </section>
     
-    <section class="section" id="section-menu">
+        <section class="section" id="section-menu">
       <div class="card" id="menuContainer"></div>
     </section>
+
+    <!-- 🔥 НОВЫЙ РАЗДЕЛ ДОЛЖЕН БЫТЬ ЗДЕСЬ (внутри container и app) -->
+    <section class="section" id="section-expenses">
+      <div class="card">
+        <h2>💰 Отчет трат</h2>
+        <div id="expensesContainer" class="table-responsive"></div>
+      </div>
+    </section>
+
   </div>
 </div>
 
@@ -480,6 +496,35 @@ th{background:#f8fafc;font-weight:600;font-size:.85rem}
     </div>
   </div>
 </div>
+<div id="checkoutModal" class="modal hidden">
+  <div class="modal-content">
+    <h3>Подтверждение покупки</h3>
+    <div class="form-grid">
+      <label>Товар<input type="text" id="checkoutName" readonly style="background:#f0f4f8; color:#555;"></label>
+      <label>Количество (упак/кг)<input type="number" id="checkoutQty" step="0.01"></label>
+      <label>Общая сумма (₽)<input type="number" id="checkoutAmount" step="0.01"></label>
+    </div>
+    <input type="hidden" id="checkoutProductId">
+    <div class="modal-actions">
+      <button type="button" class="small-btn" onclick="closeCheckoutModal()">Отмена</button>
+      <button type="button" class="primary-btn" onclick="confirmCheckout()" style="background: var(--success);">✅ Куплено</button>
+    </div>
+  </div>
+</div>
+<div id="editStockModal" class="modal hidden">
+  <div class="modal-content">
+    <h3>Изменить остаток</h3>
+    <div class="form-grid">
+      <label>Товар<input type="text" id="stockEditName" readonly style="background:#f0f4f8; color:#555;"></label>
+      <label>Новый остаток (в единицах товара)<input type="number" id="stockEditQty" step="0.01"></label>
+    </div>
+    <input type="hidden" id="stockEditId">
+    <div class="modal-actions">
+      <button type="button" class="small-btn" onclick="closeStockModal()">Отмена</button>
+      <button type="button" class="primary-btn" onclick="saveStockEdit()">Сохранить</button>
+    </div>
+  </div>
+</div>
 
 <!-- ============ OWN PROFILE MODAL ============ -->
 <div id="ownProfileModal" class="modal hidden">
@@ -533,6 +578,7 @@ let viewingUserId = null;
 let viewingUserName = '';
 let savedOwnState = null;
 
+let expenses = [];
 let profiles = [];
 let products = [];
 let days = {};
@@ -600,7 +646,7 @@ function compressImage(file) {
 async function loadUserData(uid) {
   try {
     // Параллельно загружаем все данные из Turso (быстрее, чем по очереди)
-    const [profRes, prodRes, daysRes, mealsRes, itemsRes] = await Promise.all([
+    const [profRes, prodRes, daysRes, mealsRes, itemsRes, expRes] = await Promise.all([
       tursoDb.execute({ sql: "SELECT * FROM profiles WHERE user_id = ?", args: [uid] }),
       tursoDb.execute({ sql: "SELECT * FROM products WHERE user_id = ?", args: [uid] }),
       tursoDb.execute({ sql: "SELECT * FROM days WHERE user_id = ?", args: [uid] }),
@@ -611,7 +657,9 @@ async function loadUserData(uid) {
       tursoDb.execute({ 
         sql: "SELECT mi.* FROM meal_items mi JOIN meals m ON mi.meal_id = m.id WHERE m.user_id = ?", 
         args: [uid] 
-      })
+      }),
+      // 🔥 ДОБАВЛЕН ЗАПРОС ДЛЯ ТРАТ (его не хватало!)
+      tursoDb.execute({ sql: "SELECT * FROM expenses WHERE user_id = ?", args: [uid] })
     ]);
 
     // 1. Обрабатываем профили
@@ -628,7 +676,10 @@ async function loadUserData(uid) {
     products = prodRes.rows.map(r => ({
       id: r.id, name: r.name, store: r.store, protein: r.protein, fiber: r.fiber, kcal: r.kcal,
       unitType: r.unit_type, subUnit: r.sub_unit, price: r.price, gramPerPiece: r.gram_per_piece,
-      piecesPerPack: r.pieces_per_pack, imageUrl: r.image_url, qty: r.qty, stock: r.stock
+      piecesPerPack: r.pieces_per_pack, imageUrl: r.image_url, 
+      qty: r.qty, 
+      stock: r.stock,
+      manualQty: r.manual_qty || 0 // 🔥 ВАЖНО: подгружаем ручную добавку
     }));
 
     // 3. Обрабатываем дни и приёмы пищи
@@ -650,6 +701,15 @@ async function loadUserData(uid) {
       });
     });
 
+    // 4. Обрабатываем траты
+    expenses = expRes.rows.map(r => ({ 
+      id: r.id, 
+      date: r.date, 
+      store: r.store, 
+      productName: r.product_name, 
+      amount: r.amount 
+    }));
+
     // Если дней нет, создаем структуру для сегодняшнего
     if (Object.keys(days).length === 0) {
       const today = toISO(new Date());
@@ -660,21 +720,6 @@ async function loadUserData(uid) {
     console.error("Ошибка загрузки из Turso:", e);
     alert("Не удалось загрузить данные. Проверьте интернет.");
   }
-}
-
-async function loadGlobalRecipes() {
-  try {
-    const recRes = await tursoDb.execute("SELECT * FROM recipes");
-    const itemsRes = await tursoDb.execute("SELECT * FROM recipe_items");
-    recipes = recRes.rows.map(r => ({
-      id: r.id, name: r.name, category: r.category, description: r.description, imageUrl: r.image_url,
-      authorId: r.author_id, authorEmail: r.author_email, items: []
-    }));
-    itemsRes.rows.forEach(i => {
-      const recipe = recipes.find(r => r.id === i.recipe_id);
-      if (recipe) recipe.items.push({ productId: i.product_id, grams: i.grams });
-    });
-  } catch (e) { console.error("Ошибка загрузки рецептов:", e); }
 }
 
 /* ============ СОХРАНЕНИЕ В TURSO ============ */
@@ -1797,24 +1842,99 @@ window.addToShoppingList = () => {
   updateShopUnitHint();
 };
 
-window.checkoutProduct = async (id) => {
+window.checkoutProduct = (id) => {
   const p = products.find(x => String(x.id) === String(id));
   if (!p) return;
-  
-  let boughtQty = parseFloat(p.qty) || 0;
-  if (boughtQty <= 0) return;
 
-  p.stock = (parseFloat(p.stock) || 0) + boughtQty;
+  document.getElementById('checkoutProductId').value = p.id;
+  document.getElementById('checkoutName').value = p.name;
+  
+  // Считаем количество для покупки (в упаковках или кг)
+  let displayQty = parseFloat(p.qty) || 0;
+  if (isPackaged(p)) {
+    displayQty = displayQty / p.piecesPerPack;
+  } else if (p.unitType === 'weight' && p.subUnit === 'kg') {
+    displayQty = displayQty / 1000;
+  }
+  
+  document.getElementById('checkoutQty').value = displayQty.toFixed(2);
+  
+  // Считаем сумму
+  let totalSum = 0;
+  if (isPackaged(p) || p.unitType === 'pc') {
+    totalSum = displayQty * (parseFloat(p.price) || 0);
+  } else if (p.unitType === 'weight') {
+    totalSum = displayQty * (parseFloat(p.price) || 0); 
+  }
+  document.getElementById('checkoutAmount').value = totalSum.toFixed(2);
+  
+  document.getElementById('checkoutModal').classList.remove('hidden');
+};
+
+window.closeCheckoutModal = () => document.getElementById('checkoutModal').classList.add('hidden');
+
+window.confirmCheckout = async () => {
+  const pId = document.getElementById('checkoutProductId').value;
+  const p = products.find(x => String(x.id) === String(pId));
+  if (!p) return;
+
+  let newQty = parseFloat(document.getElementById('checkoutQty').value);
+  const totalAmount = parseFloat(document.getElementById('checkoutAmount').value) || 0;
+
+  // Переводим обратно в базовые единицы (граммы или штуки)
+  let stockToAdd = newQty;
+  if (isPackaged(p)) {
+    stockToAdd = newQty * p.piecesPerPack;
+  } else if (p.unitType === 'weight' && p.subUnit === 'kg') {
+    stockToAdd = newQty * 1000;
+  }
+
+  // Добавляем в остатки
+  p.stock = (parseFloat(p.stock) || 0) + stockToAdd;
   p.qty = 0;
   p.manualQty = 0;
-  
+
+  // Записываем трату
+  const exp = {
+    id: newId(),
+    date: toISO(new Date()),
+    store: p.store || 'Без магазина',
+    productName: p.name,
+    amount: totalAmount
+  };
+  expenses.push(exp);
+
+  // Сохраняем в Turso
+  await tursoDb.execute({
+    sql: `INSERT INTO expenses (id, user_id, date, store, product_name, amount) VALUES (?, ?, ?, ?, ?, ?)`,
+    args: [exp.id, auth.currentUser.uid, exp.date, exp.store, exp.productName, exp.amount]
+  });
+
   rebuildShoppingList();
+  persist().catch(err => console.error(err));
+  
+  closeCheckoutModal();
   renderShoppingList(); 
   renderProducts(); 
   renderStock();
+  renderExpenses();
+};
+
+window.editShoppingQty = (id, val) => {
+  const p = products.find(x => String(x.id) === String(id));
+  if (!p) return;
+  let num = parseFloat(val);
+  if (isNaN(num) || num < 0) return;
+
+  if (isPackaged(p)) num = num * p.piecesPerPack;
+  else if (p.unitType === 'weight' && p.subUnit === 'kg') num = num * 1000;
+
+  // Перезаписываем ручное количество
+  p.manualQty = num;
+  p.qty = num; 
   
-  // 🔥 Сохраняем в фоне
   persist().catch(err => console.error(err));
+  renderShoppingList();
 };
 
 window.removeFromShoppingList = (id) => {
@@ -1825,7 +1945,7 @@ window.removeFromShoppingList = (id) => {
   p.qty = 0;
   p.manualQty = 0;
   
-  persist(); 
+  persist().catch(err => console.error(err)); 
   renderShoppingList(); 
   renderProducts();
 };
@@ -1862,19 +1982,35 @@ function renderShoppingList() {
       <div class="store-body"><ul class="shopping-list">`;
       
     items.forEach(p => {
-      const qtyDisplay = formatQty(p);
       const imgHtml = p.imageUrl
         ? `<img src="${p.imageUrl}" class="shopping-img" onclick="event.stopPropagation();viewImage('${p.imageUrl}')" title="Фото">`
         : `<div class="shopping-img-placeholder">📦</div>`;
         
+      // Вычисляем отображаемое количество (в упаковках или кг)
+      let displayQty = parseFloat(p.qty) || 0;
+      let unitLabel = 'шт';
+      if (isPackaged(p)) {
+        displayQty = displayQty / p.piecesPerPack;
+        unitLabel = 'упак.';
+      } else if (p.unitType === 'weight' && p.subUnit === 'kg') {
+        displayQty = displayQty / 1000;
+        unitLabel = 'кг';
+      } else if (p.unitType === 'weight') {
+        unitLabel = 'г';
+      }
+
       html += `<li>
         ${imgHtml}
         <div class="shopping-details">
           <strong>${esc(p.name)}</strong>
-          <span class="shopping-qty">Купить: ${qtyDisplay}</span>
+          <div style="display:flex; align-items:center; gap:10px; margin-top:5px;">
+            <span style="font-size:0.9rem;">Купить:</span>
+            <input type="number" value="${displayQty.toFixed(2)}" step="0.01" min="0" style="width:80px; padding:4px; border:1px solid #c8d6e5; border-radius:4px;" onchange="editShoppingQty('${p.id}', this.value)">
+            <span style="font-size:0.85rem; color:#666;">${unitLabel}</span>
+          </div>
         </div>
-        <button class="small-btn primary" onclick="checkoutProduct('${p.id}')" style="background: var(--success); border-color: var(--success); white-space: nowrap; display: flex; align-items: center; gap: 5px;" title="Переместить в остатки">
-          ✅ Куплино
+        <button class="small-btn primary" onclick="checkoutProduct('${p.id}')" style="background: var(--success); border-color: var(--success); white-space: nowrap;" title="Купить и переместить в остатки">
+          ✅ Куплено
         </button>
         <button class="delete-btn" style="padding: 4px 8px; margin-left: 5px;" onclick="removeFromShoppingList('${p.id}')" title="Убрать">✕</button>
       </li>`;

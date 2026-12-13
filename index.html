@@ -186,8 +186,8 @@ th{background:#f8fafc;font-weight:600;font-size:.85rem}
         <button class="auth-tab" data-auth="register" onclick="switchAuthTab('register')">Регистрация</button>
       </div>
       <div class="auth-panel" id="authPanel-login">
-        <input type="email" id="loginPhone" placeholder="Email" autocomplete="email">
-        <input type="password" id="loginPassword" placeholder="Пароль" autocomplete="current-password" onkeydown="if(event.key==='Enter')handleLogin()">
+                <label>Email<input type="email" id="loginPhone" placeholder="Email" autocomplete="email"></label>
+        <label>Пароль<input type="password" id="loginPassword" placeholder="Пароль" autocomplete="current-password" onkeydown="if(event.key==='Enter')handleLogin()"></label>
         <button class="primary-btn" onclick="handleLogin()">Войти</button>
         <div class="auth-error" id="loginError"></div>
       </div>

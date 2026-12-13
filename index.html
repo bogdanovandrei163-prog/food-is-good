@@ -721,6 +721,22 @@ async function loadUserData(uid) {
     alert("Не удалось загрузить данные. Проверьте интернет.");
   }
 }
+async function loadGlobalRecipes() {
+  try {
+    const recRes = await tursoDb.execute("SELECT * FROM recipes");
+    const itemsRes = await tursoDb.execute("SELECT * FROM recipe_items");
+    recipes = recRes.rows.map(r => ({
+      id: r.id, name: r.name, category: r.category, description: r.description, imageUrl: r.image_url,
+      authorId: r.author_id, authorEmail: r.author_email, items: []
+    }));
+    itemsRes.rows.forEach(i => {
+      const recipe = recipes.find(r => r.id === i.recipe_id);
+      if (recipe) recipe.items.push({ productId: i.product_id, grams: i.grams });
+    });
+  } catch (e) { 
+    console.error("Ошибка загрузки рецептов:", e); 
+  }
+}
 
 /* ============ СОХРАНЕНИЕ В TURSO ============ */
 // Профили

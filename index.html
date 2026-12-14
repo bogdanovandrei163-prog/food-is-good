@@ -2461,9 +2461,9 @@ window.updateItemQty = (mealId, profileId, idx, newQty) => {
   const qty = parseFloat(newQty);
   if (isNaN(qty) || qty < 0) return;
   
-  const isUsedInPieces = (p.unitType === 'pc' && p.subUnit === 'pack');
-  if (isUsedInPieces) {
-    item.grams = qty * (p.gramPerPiece || 1);
+  // 🔥 ИСПРАВЛЕНИЕ: Если товар штучный, всегда умножаем на вес 1 шт.
+  if (p.unitType === 'pc' && p.gramPerPiece > 0) {
+    item.grams = qty * p.gramPerPiece;
   } else {
     item.grams = qty;
   }
@@ -2473,8 +2473,6 @@ window.updateItemQty = (mealId, profileId, idx, newQty) => {
   rebuildShoppingList();
   renderMenu();
   renderShoppingList();
-  
-  // 🔥 СОХРАНЯЕМ В ФОНЕ (Без await)
   persist().catch(err => console.error(err));
 };
 
@@ -2796,9 +2794,9 @@ function renderDayView(date) {
           const p = products.find(x => String(x.id) === String(item.productId));
           if (!p) return;
           
-          const isUsedInPieces = (p.unitType === 'pc' && p.subUnit === 'pack');
-          const val = isUsedInPieces ? (item.grams / (p.gramPerPiece || 1)) : item.grams;
-          const step = isUsedInPieces ? "1" : "10";
+          // 🔥 ИСПРАВЛЕНИЕ: Теперь ЛЮБОЙ штучный товар (кукуруза, яйца, сыр) отображается в штуках
+          const isUsedInPieces = (p.unitType === 'pc' && p.gramPerPiece > 0);
+          const val = isUsedInPieces ? (item.grams / p.gramPerPiece) : item.grams;
           
           let unit = 'г';
           if (p.subUnit === 'ml') unit = 'мл';
@@ -2808,7 +2806,8 @@ function renderDayView(date) {
             <td style="padding:6px 4px;">${esc(p.name)}</td>
             <td style="padding:6px 4px;">
               <div style="display:flex; align-items:center; gap:5px;">
-                <input type="number" value="${val.toFixed(2)}" step="${step}" min="0" style="width:75px; padding:2px; border:1px solid var(--border); border-radius:4px; font-size:0.85rem;" onchange="updateItemQty('${id}','${profile.id}',${idx}, this.value)">
+                <!-- 🔥 step="any" позволяет вводить и 1, и 0.25 без проблем -->
+                <input type="number" value="${val.toFixed(2)}" step="any" min="0" style="width:75px; padding:2px; border:1px solid var(--border); border-radius:4px; font-size:0.85rem;" onchange="updateItemQty('${id}','${profile.id}',${idx}, this.value)">
                 <span style="font-size:0.8rem; color:#666;">${unit}</span>
               </div>
             </td>
@@ -2828,7 +2827,8 @@ function renderDayView(date) {
           <option value="pc">шт</option>
           <option value="pack">упак</option>
         </select>
-        <input type="number" id="qty-${id}-${profile.id}" placeholder="Кол-во" style="width:70px; font-size:0.85rem; padding:4px;" min="0.01" step="0.01">
+        <!-- 🔥 Убрали min="0.01" step="0.01", теперь стрелочки прыгают на 1, а руками можно ввести 0.25 -->
+        <input type="number" id="qty-${id}-${profile.id}" placeholder="Кол-во" style="width:70px; font-size:0.85rem; padding:4px;" min="0" step="any">
         <span class="add-item-unit" id="unit-${id}-${profile.id}" style="font-size:0.8rem;"></span>
         <button onclick="addItemToMeal('${id}','${profile.id}')" style="font-size:0.8rem; padding:4px 8px;">+</button>
       </div>

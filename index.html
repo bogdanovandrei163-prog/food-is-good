@@ -184,12 +184,6 @@ th{background:#f8fafc;font-weight:600;font-size:.85rem}
   background: transparent;
 }
 
-/* Широкие карточки в меню */
-.meal-card {
-  max-width: 900px;
-  margin: 0 auto 20px auto;
-}
-
 /* Прокрутка внутри модальных окон */
 .modal-content {
   max-height: 90vh;
@@ -198,25 +192,28 @@ th{background:#f8fafc;font-weight:600;font-size:.85rem}
 
 /* Широкое модальное окно для выбора рецепта */
 #selectRecipeModal .modal-content {
-  max-width: 900px; /* Делаем окно широким, как основное меню */
-  height: 90vh;     /* Окно будет высоким */
+  max-width: 900px;
+  height: 90vh;
   display: flex;
   flex-direction: column;
 }
 #selectRecipeList {
-  flex: 1;          /* Список занимает всё свободное место */
-  overflow-y: auto; /* Включаем прокрутку внутри */
+  flex: 1;
+  overflow-y: auto;
   padding-right: 10px;
 }
-/* Делаем карточки внутри окна крупными и красивыми */
+
+/* Карточки внутри модального окна выбора рецепта */
 #selectRecipeList .card {
+  width: 100% !important; /* 🔥 Растягиваем карточки на всю ширину */
+  box-sizing: border-box;
   padding: 20px !important;
   border-width: 2px !important;
   border-color: #c8d6e5 !important;
   border-radius: 12px !important;
 }
 #selectRecipeList .card strong {
-  font-size: 1.2rem !important; /* Увеличиваем шрифт названия */
+  font-size: 1.2rem !important;
 }
 
 @media(max-width:600px){body{padding:12px}.app-header h1{font-size:1.2rem}.user-info{font-size:.8rem;padding:6px 10px}}
@@ -2365,20 +2362,37 @@ window.renderModalRecipes = () => {
   if (filtered.length === 0) { list.innerHTML = '<div class="empty-msg">В этой категории нет рецептов.</div>'; return; }
   
   list.innerHTML = filtered.map(r => {
+    // Формируем фон, если есть картинка
     let cardStyle = 'background-color: #fff;';
     if (r.imageUrl) {
       cardStyle = `background-image: linear-gradient(rgba(255,255,255,0.85), rgba(255,255,255,0.85)), url('${r.imageUrl}'); background-size: cover; background-position: center;`;
     }
     
+    // Формируем список ингредиентов
+    let itemsHtml = '';
+    (r.items || []).forEach(it => {
+      const prod = products.find(x => String(x.id) === String(it.productId));
+      if (!prod) return;
+      itemsHtml += `<li>${esc(prod.name)} — ${formatMealItemQty(prod, it.grams)}</li>`;
+    });
+
     return `
-      <div class="card" style="margin-bottom:0; cursor:pointer; position: relative; overflow: hidden; ${cardStyle} transition: transform 0.2s;" onclick="applyRecipeToMeal('${r.id}')" onmouseover="this.style.transform='scale(1.02)'" onmouseout="this.style.transform='scale(1)'">
+      <div class="card" style="margin-bottom:0; cursor:pointer; padding:15px; border-radius:10px; border: 1px solid var(--border); ${cardStyle} transition: transform 0.2s; width: 100%;" onclick="applyRecipeToMeal('${r.id}')" onmouseover="this.style.transform='scale(1.01)'" onmouseout="this.style.transform='scale(1)'">
         <div style="position: relative; z-index: 1;">
           <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom: 8px;">
-            <strong style="color: #000;">${esc(r.name)}</strong>
-            <span style="font-size:0.8rem; background:#eaf2f8; padding:4px 8px; border-radius:6px; color:var(--accent); font-weight:600;">${esc(r.category || 'Без категории')}</span>
+            <strong style="color: #000; font-size: 1.1rem;">${esc(r.name)}</strong>
+            <span style="font-size:0.75rem; background:#eaf2f8; padding:2px 6px; border-radius:4px; color:var(--accent); font-weight:600; white-space: nowrap;">${esc(r.category || 'Без категории')}</span>
           </div>
-          ${r.description ? `<div style="font-size:0.95rem; color:#333; margin-top:5px; line-height:1.4;">${esc(r.description)}</div>` : ''}
-          ${r.items && r.items.length ? `<div style="font-size:0.85rem; color:#555; margin-top:12px; font-weight:600; background: #fff; display: inline-block; padding: 4px 10px; border-radius: 6px; border: 1px solid #eee;">Ингредиентов: ${r.items.length}</div>` : ''}
+          
+          ${r.description ? `<div style="font-size:0.85rem; color:#333; margin-top:5px; margin-bottom: 10px;">${esc(r.description)}</div>` : ''}
+          
+          ${itemsHtml ? `
+          <div style="background: rgba(248, 250, 252, 0.9); padding: 10px; border-radius: 8px; border: 1px solid var(--border);">
+            <strong style="font-size:0.85rem; display:block; margin-bottom:5px;">Ингредиенты:</strong>
+            <ul style="margin:0; padding-left:20px; font-size:0.85rem; color:#444;">
+              ${itemsHtml}
+            </ul>
+          </div>` : ''}
         </div>
       </div>`;
   }).join('');

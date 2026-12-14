@@ -169,7 +169,7 @@ th{background:#f8fafc;font-weight:600;font-size:.85rem}
 
 /* Ползунок для раздела Составить меню */
 #menuContainer {
-  max-height: 75vh;
+  max-height: calc(100vh - 180px); /* 🔥 Увеличили высоту, форма стала более открытой */
   overflow-y: auto;
   padding-right: 10px;
 }
@@ -193,19 +193,28 @@ th{background:#f8fafc;font-weight:600;font-size:.85rem}
 /* Широкое модальное окно для выбора рецепта */
 #selectRecipeModal .modal-content {
   max-width: 900px;
-  height: 90vh;
+  height: 85vh; /* 🔥 Высота окна */
   display: flex;
   flex-direction: column;
+  padding-bottom: 0; /* 🔥 Убираем отступ снизу */
 }
 #selectRecipeList {
   flex: 1;
   overflow-y: auto;
   padding-right: 10px;
+  margin-bottom: 15px;
+}
+
+/* 🔥 Кнопка "Отмена" всегда внизу */
+#selectRecipeModal .modal-actions {
+  margin-top: auto;
+  padding: 15px 0 20px 0;
+  border-top: 1px solid var(--border);
 }
 
 /* Карточки внутри модального окна выбора рецепта */
 #selectRecipeList .card {
-  width: 100% !important; /* 🔥 Растягиваем карточки на всю ширину */
+  width: 100% !important; /* Растягиваем карточки на всю ширину */
   box-sizing: border-box;
   padding: 20px !important;
   border-width: 2px !important;
@@ -526,7 +535,10 @@ th{background:#f8fafc;font-weight:600;font-size:.85rem}
       <button class="small-btn" data-filter="Полдник" onclick="setModalRecipeFilter('Полдник')">Полдник</button>
       <button class="small-btn" data-filter="Ужин" onclick="setModalRecipeFilter('Ужин')">Ужин</button>
     </div>
-    <div id="selectRecipeList" style="max-height: 400px; overflow-y: auto; margin-bottom: 15px; display: flex; flex-direction: column; gap: 10px;"></div>
+    
+    <!-- 🔥 Убрали max-height и overflow, теперь список растянется на всё окно -->
+    <div id="selectRecipeList" style="display: flex; flex-direction: column; gap: 10px;"></div>
+    
     <div class="modal-actions">
       <button type="button" class="small-btn" onclick="closeSelectRecipeModal()">Отмена</button>
     </div>

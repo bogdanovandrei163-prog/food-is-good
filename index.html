@@ -2413,25 +2413,34 @@ window.addItemToMeal = (mealId, profileId) => {
   const unitSel = document.getElementById(`unitSel-${mealId}-${profileId}`);
   const productId = select.value;
   const qty = parseFloat(qtyInput.value);
+  
   if (!productId) { alert('Выберите продукт'); return; }
   if (!qty || qty <= 0) { alert('Введите корректное количество'); return; }
+  
   const product = products.find(p => String(p.id) === String(productId));
   if (!product) return;
+  
   let grams;
-  if (product.unitType === 'pc') {
+  
+  // 🔥 ИСПРАВЛЕНИЕ: Смотрим именно на subUnit (единицу использования)
+  if (product.subUnit === 'pack') {
+    // Если используется в штуках (яйца)
     if (!product.gramPerPiece) { alert('У продукта не указана граммовка 1 шт.'); return; }
-    if (isPackaged(product) && unitSel && !unitSel.classList.contains('hidden') && unitSel.value === 'pack') {
-      grams = qty * product.piecesPerPack * product.gramPerPiece;
+    if (unitSel && !unitSel.classList.contains('hidden') && unitSel.value === 'pack') {
+      grams = qty * product.piecesPerPack * product.gramPerPiece; // если ввели упаковки
     } else {
-      grams = qty * product.gramPerPiece;
+      grams = qty * product.gramPerPiece; // если ввели штуки
     }
   } else {
-    grams = qty;
+    // Если используется в граммах или мл (кукуруза, сыр) — оставляем как есть!
+    grams = qty; 
   }
+  
   const meal = findMeal(mealId);
   if (!meal.userItems[profileId]) meal.userItems[profileId] = [];
   meal.userItems[profileId].push({ productId: product.id, grams });
   meal.savedToShopping = false;
+  
   persist();
   renderMenu();
   renderShoppingList();
@@ -2461,9 +2470,9 @@ window.updateItemQty = (mealId, profileId, idx, newQty) => {
   const qty = parseFloat(newQty);
   if (isNaN(qty) || qty < 0) return;
   
-  // 🔥 ИСПРАВЛЕНИЕ: Если товар штучный, всегда умножаем на вес 1 шт.
-  if (p.unitType === 'pc' && p.gramPerPiece > 0) {
-    item.grams = qty * p.gramPerPiece;
+  // 🔥 ИСПРАВЛЕНИЕ: Умножаем на граммовку ТОЛЬКО если единица использования - штуки
+  if (p.subUnit === 'pack') {
+    item.grams = qty * (p.gramPerPiece || 1);
   } else {
     item.grams = qty;
   }
@@ -2505,20 +2514,28 @@ window.updateMealInputHint = (mealId, profileId) => {
   const unit = document.getElementById(`unit-${mealId}-${profileId}`);
   const qtyInput = document.getElementById(`qty-${mealId}-${profileId}`);
   const unitSel = document.getElementById(`unitSel-${mealId}-${profileId}`);
+  
   if (!select || !unit || !qtyInput) return;
+  
   const p = products.find(x => String(x.id) === String(select.value));
   if (!p) {
     unit.textContent = ''; qtyInput.placeholder = 'Кол-во';
     if (unitSel) unitSel.classList.add('hidden');
     return;
   }
-  const showUnitSel = isPackaged(p);
+  
+  // Показываем выбор "шт/упак" только если товар продается упаковками И используется в штуках
+  const showUnitSel = (p.subUnit === 'pack' && p.piecesPerPack > 0);
   if (unitSel) unitSel.classList.toggle('hidden', !showUnitSel);
-  if (p.unitType === 'pc') {
-    unit.textContent = p.gramPerPiece ? `шт (= ${p.gramPerPiece} ${p.subUnit === 'ml' ? 'мл' : 'г'}/шт${isPackaged(p) ? `, ${p.piecesPerPack} шт/упак` : ''})` : 'шт';
+  
+  if (p.subUnit === 'pack') {
+    unit.textContent = p.gramPerPiece ? `шт (= ${p.gramPerPiece} г/шт)` : 'шт';
     qtyInput.placeholder = 'Штук';
+  } else if (p.subUnit === 'ml') {
+    unit.textContent = 'мл';
+    qtyInput.placeholder = 'Мл';
   } else {
-    unit.textContent = 'грамм';
+    unit.textContent = 'г';
     qtyInput.placeholder = 'Грамм';
   }
 };
@@ -2696,7 +2713,6 @@ function renderDayView(date) {
   const monday = mondayOf(date);
   const day = getDay(date);
 
-  // 🔥 ГАРАНТИРУЕМ, что в дне есть все 5 приёмов пищи
   const defaultNames = ['Завтрак', 'Перекус', 'Обед', 'Полдник', 'Ужин'];
   const defaultTimes = ['08:00', '11:00', '14:00', '17:00', '19:00'];
   
@@ -2714,7 +2730,6 @@ function renderDayView(date) {
     }
   });
   
-  // Сортируем по времени
   day.meals.sort((a, b) => (a.time || '').localeCompare(b.time || ''));
 
   let html = `<div class="breadcrumbs">
@@ -2794,9 +2809,9 @@ function renderDayView(date) {
           const p = products.find(x => String(x.id) === String(item.productId));
           if (!p) return;
           
-          // 🔥 ИСПРАВЛЕНИЕ: Теперь ЛЮБОЙ штучный товар (кукуруза, яйца, сыр) отображается в штуках
-          const isUsedInPieces = (p.unitType === 'pc' && p.gramPerPiece > 0);
-          const val = isUsedInPieces ? (item.grams / p.gramPerPiece) : item.grams;
+          // 🔥 ИСПРАВЛЕНИЕ: Отображаем в штуках ТОЛЬКО если subUnit === 'pack'
+          const isUsedInPieces = (p.subUnit === 'pack');
+          const val = isUsedInPieces ? (item.grams / (p.gramPerPiece || 1)) : item.grams;
           
           let unit = 'г';
           if (p.subUnit === 'ml') unit = 'мл';
@@ -2806,7 +2821,6 @@ function renderDayView(date) {
             <td style="padding:6px 4px;">${esc(p.name)}</td>
             <td style="padding:6px 4px;">
               <div style="display:flex; align-items:center; gap:5px;">
-                <!-- 🔥 step="any" позволяет вводить и 1, и 0.25 без проблем -->
                 <input type="number" value="${val.toFixed(2)}" step="any" min="0" style="width:75px; padding:2px; border:1px solid var(--border); border-radius:4px; font-size:0.85rem;" onchange="updateItemQty('${id}','${profile.id}',${idx}, this.value)">
                 <span style="font-size:0.8rem; color:#666;">${unit}</span>
               </div>
@@ -2827,7 +2841,7 @@ function renderDayView(date) {
           <option value="pc">шт</option>
           <option value="pack">упак</option>
         </select>
-        <!-- 🔥 Убрали min="0.01" step="0.01", теперь стрелочки прыгают на 1, а руками можно ввести 0.25 -->
+        <!-- step="any" убирает прыжки на 0.01, теперь стрелочки работают нормально -->
         <input type="number" id="qty-${id}-${profile.id}" placeholder="Кол-во" style="width:70px; font-size:0.85rem; padding:4px;" min="0" step="any">
         <span class="add-item-unit" id="unit-${id}-${profile.id}" style="font-size:0.8rem;"></span>
         <button onclick="addItemToMeal('${id}','${profile.id}')" style="font-size:0.8rem; padding:4px 8px;">+</button>
